@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "CapacitorAppleTts",
-    platforms: [.iOS(.v15)],
+    platforms: [.iOS(.v14)],
     products: [
         .library(name: "CapacitorAppleTts", targets: ["AppleTTSPlugin"])
     ],
