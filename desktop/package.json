@@ -1,0 +1,52 @@
+{
+  "name": "audiobook-studio-desktop",
+  "productName": "Audiobook Studio",
+  "version": "1.0.4",
+  "description": "Audiobook Studio for Windows",
+  "author": "Steven Williams",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.stevenwilliams.audiobookstudio",
+    "productName": "Audiobook Studio",
+    "copyright": "Copyright © 2026 Steven Williams",
+    "files": [
+      "main.js",
+      "preload.js",
+      "voices.ps1",
+      "app/**/*",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico",
+      "artifactName": "Audiobook-Studio-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Audiobook Studio",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
+    },
+    "asarUnpack": [
+      "voices.ps1"
+    ]
+  }
+}
