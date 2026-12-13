@@ -12,7 +12,8 @@ public class AppleTTSPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "AppleTTS"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "voices", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "synthesize", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "synthesize", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "personalVoice", returnType: CAPPluginReturnPromise)
     ]
 
     // Jobs run one at a time; the synthesizer must stay alive until a job finishes.
@@ -25,9 +26,30 @@ public class AppleTTSPlugin: CAPPlugin, CAPBridgedPlugin {
             var quality = "default"
             if v.quality == .enhanced { quality = "enhanced" }
             if #available(iOS 16.0, *) { if v.quality == .premium { quality = "premium" } }
-            return ["id": v.identifier, "name": v.name, "language": v.language, "quality": quality]
+            if #available(iOS 17.0, *) { if v.voiceTraits.contains(.isPersonalVoice) { quality = "personal" } }
+            let gender = v.gender == .male ? "male" : v.gender == .female ? "female" : "unknown"
+            return ["id": v.identifier, "name": v.name, "language": v.language, "quality": quality, "gender": gender]
         }
         call.resolve(["voices": list])
+    }
+
+    /// Ask to use the voice the person made in Settings > Accessibility > Personal Voice
+    @objc func personalVoice(_ call: CAPPluginCall) {
+        if #available(iOS 17.0, *) {
+            AVSpeechSynthesizer.requestPersonalVoiceAuthorization { status in
+                let s: String
+                switch status {
+                case .authorized: s = "authorized"
+                case .denied: s = "denied"
+                case .unsupported: s = "unsupported"
+                case .notDetermined: s = "notDetermined"
+                @unknown default: s = "unknown"
+                }
+                call.resolve(["status": s])
+            }
+        } else {
+            call.resolve(["status": "unsupported"])
+        }
     }
 
     @objc func synthesize(_ call: CAPPluginCall) {
