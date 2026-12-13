@@ -55,10 +55,17 @@ workflows:
           agvtool new-version -all $(($LATEST + 1))
       - name: Build IPA
         script: |
+          set +e
           if [ -d ios/App/App.xcworkspace ]; then
             xcode-project build-ipa --workspace ios/App/App.xcworkspace --scheme App
           else
             xcode-project build-ipa --project ios/App/App.xcodeproj --scheme App
+          fi
+          STATUS=$?
+          if [ $STATUS -ne 0 ]; then
+            echo "===== Xcode errors ====="
+            grep -h -B2 -A4 -E "error:|ARCHIVE FAILED" /tmp/xcodebuild_logs/*.log 2>/dev/null | head -150
+            exit $STATUS
           fi
     artifacts:
       - build/ios/ipa/*.ipa
