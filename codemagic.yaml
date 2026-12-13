@@ -32,6 +32,8 @@ workflows:
         script: npx cap sync ios
       - name: Keep minimum iOS version at 15.0 after sync
         script: *raise_ios
+      - name: Scene lifecycle (required by iOS 27)
+        script: bash scripts/ios-scene.sh
       - name: App icon
         script: |
           ICONSET=ios/App/App/Assets.xcassets/AppIcon.appiconset
