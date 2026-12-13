@@ -6,6 +6,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" id="theme-color" content="#f2f2f7">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>try{var p=localStorage.getItem('abs_theme')||'auto';if(p==='dark'||(p==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}</script>
 <title>Audiobook Studio</title>
 <style>
@@ -60,6 +62,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .btn { border-radius: var(--r-btn); padding: 11px 14px; font-weight: 600; background: var(--panel2); border: 1px solid var(--in-bd); cursor: pointer; white-space: nowrap; min-height: 44px; }
 .btn.p { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); border-radius: var(--r-pri); font-weight: 700; }
 .btn.d { color: var(--danger); }
+.btn.ai { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--in-bd)); background: color-mix(in srgb, var(--accent) 10%, var(--panel2)); }
+.btn.ai svg { margin-right: 2px; }
 .btn.sm { padding: 6px 12px; font-size: 13px; border-radius: 10px; min-height: 36px; }
 .btn:disabled { opacity: .45; }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -223,6 +227,23 @@ html.dark .seg button.on { background: var(--accent); color: var(--accent-ink); 
 .sv-bot { display: flex; gap: 8px; padding: 10px 12px 12px; }
 .sv-bot .btn { flex: 1; }
 #modal { z-index: 58; }
+
+/* wide screens (PC): keep the home header in line with the content */
+@media (min-width: 800px) { .top.home { width: 100%; max-width: 788px; margin: 0 auto; padding-left: 14px; padding-right: 14px; } }
+
+/* chapter picker */
+.chlist { max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-in); }
+.chrow { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.chrow:last-child { border-bottom: 0; }
+.chrow input { width: 22px; height: 22px; flex: none; accent-color: var(--danger); }
+.chrow .grow { display: flex; flex-direction: column; min-width: 0; }
+.chrow b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* book progress + time left */
+.pbar { height: 8px; border-radius: 99px; background: var(--lane2); overflow: hidden; margin: 4px 0 8px; }
+.pbar i { display: block; height: 100%; background: var(--accent); }
+.bookprog h2 { margin-bottom: 8px; }
+#pgx.eta { margin-top: 6px; font-weight: 600; color: var(--ink); }
 
 </style>
 </head>
@@ -668,6 +689,7 @@ const MP4 = (() => {
     if (m.album || m.title) tags.push(tagAtom('©alb', m.album || m.title));
     if (m.narrator) tags.push(tagAtom('©wrt', m.narrator));
     if (m.year) tags.push(tagAtom('©day', String(m.year)));
+    if (m.description) { tags.push(tagAtom('desc', m.description.slice(0, 255))); tags.push(tagAtom('ldes', m.description)); }
     tags.push(tagAtom('©gen', m.genre || 'Audiobook'));
     tags.push(tagAtom('©too', 'Audiobook Studio'));
     if (brand === 'M4B ') tags.push(box('stik', full('data', 0, 21, u32(0), u8(2))));
@@ -915,6 +937,11 @@ const Encoders = (() => {
     if (meta.artist) frames.push(textFrame('TPE1', meta.artist));
     if (meta.narrator) frames.push(textFrame('TCOM', meta.narrator));
     frames.push(textFrame('TCON', meta.genre || 'Audiobook'));
+    if (meta.description) {
+      // COMM: text encoding (UTF-16), language, empty short description, then the text
+      const body = textFrame('COMM', meta.description).subarray(10);
+      frames.push(frame('COMM', catU8([new Uint8Array([1]), te.encode('eng'), new Uint8Array([0xff, 0xfe, 0, 0]), body.subarray(1)])));
+    }
     if (meta.cover && meta.cover.bytes) {
       const mime = te.encode(meta.cover.type === 'png' ? 'image/png' : 'image/jpeg');
       frames.push(frame('APIC', catU8([new Uint8Array([0]), mime, new Uint8Array([0, 3, 0]), meta.cover.bytes])));
@@ -1037,11 +1064,15 @@ function chunkText(text, maxLen = 280) {
   return out;
 }
 
+const SYS_VOICES = window.WindowsTTS ? 'Windows' : 'Apple';
 const Engine = (() => {
-  let kind = null, impl = null, loading = null;
+  let kind = null, impl = null;
+  const loading = {}, ready = {};
+  const isKokoro = v => /^[ab][fm]_[a-z]+$/.test(String(v || ''));
   const forced = new URLSearchParams(location.search).get('engine');
   const nativePlugin = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.KokoroTTS;
-  const applePlugin = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppleTTS;
+  // the device's own voices: Apple's in the iPhone app, Windows' in the PC app (same plugin shape)
+  const applePlugin = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppleTTS) || window.WindowsTTS;
   let appleList = null;
 
   // auto = Apple voices when the iPhone app has them, else Kokoro (native, then in-app)
@@ -1057,10 +1088,13 @@ const Engine = (() => {
     for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v >= 32768) v -= 65536; f[i] = v / 32768; }
     return { sr: r.sampleRate, data: f };
   }
+  let appleTried = false;
   async function loadApple() {
     if (appleList) return appleList;
-    const r = await applePlugin().voices();
-    appleList = (r.voices || []).map(v => ({ id: v.id, name: v.name, lang: v.language || '', q: v.quality || 'default' }));
+    appleTried = true;
+    let r;
+    try { r = await applePlugin().voices(); } catch (e) { appleList = []; throw e; }
+    appleList = (r.voices || []).map(v => ({ id: v.id, name: v.name, lang: v.language || '', q: v.quality || 'default', gender: v.gender || 'unknown' }));
     return appleList;
   }
   const QRANK = { premium: 3, enhanced: 2, default: 1 };
@@ -1072,7 +1106,7 @@ const Engine = (() => {
 
   const engines = {
     apple: {
-      label: 'Apple voices',
+      get label() { return SYS_VOICES + ' voices'; },
       async load() { await loadApple(); return {}; },
       async synth(text, voice, speed) { return pcm16(await applePlugin().synthesize({ text, voice, rate: speed })); }
     },
@@ -1138,29 +1172,42 @@ const Engine = (() => {
     available() { return { apple: !!applePlugin(), native: !!nativePlugin(), web: true, mock: true }; },
     kindFor: pick,
     loadApple,
+    async reloadApple() { appleList = null; return loadApple(); },
     get appleVoices() { return appleList || []; },
-    // the voice id to use for a cast member / quick speech settings under a given engine
+    get appleVoicesLoaded() { return !!appleList; },
+    // the voice id to use for a cast member / quick speech settings under a given engine.
+    // With the device's voices, the list also offers Kokoro voices, so one book can mix both.
     voiceFor(pref, ent) {
       if (pick(pref) !== 'apple') return ent.voice;
-      if (ent.appleVoice && (appleList || []).some(v => v.id === ent.appleVoice)) return ent.appleVoice;
+      const a = ent.appleVoice;
+      if (a && (isKokoro(a) || (appleList || []).some(v => v.id === a))) return a;
       const b = bestApple('en-GB') || bestApple('en'); return b ? b.id : '';
     },
-    voiceLabel(pref, ent) {
-      if (pick(pref) !== 'apple') return voiceName(ent.voice);
-      const id = this.voiceFor(pref, ent), v = (appleList || []).find(x => x.id === id);
-      return v ? v.name : 'Apple voice';
-    },
-    async ensure(pref, onProgress) {
+    // which engine actually speaks a given voice
+    kindOfVoice(pref, voice) {
       const k = pick(pref);
-      if (kind === k && impl) return impl;
-      if (loading && loading.k === k) return loading.p;
+      if (k === 'apple' && isKokoro(voice)) return nativePlugin() ? 'native' : 'web';
+      return k;
+    },
+    voiceLabel(pref, ent) {
+      const id = this.voiceFor(pref, ent);
+      if (pick(pref) !== 'apple') return voiceName(id);
+      if (isKokoro(id)) return voiceName(id) + ' (Kokoro)';
+      const v = (appleList || []).find(x => x.id === id);
+      return v ? v.name : SYS_VOICES + ' voice';
+    },
+    async ensure(pref, onProgress, forceKind) {
+      const k = forceKind || pick(pref);
+      if (ready[k]) { kind = k; impl = engines[k]; return impl; }
+      if (loading[k]) return loading[k];
       const e = engines[k] || engines.web;
-      loading = { k, p: (async () => { await e.load(onProgress); kind = k; impl = e; loading = null; return e; })() };
-      try { return await loading.p; } catch (err) { loading = null; throw err; }
+      loading[k] = (async () => { await e.load(onProgress); ready[k] = true; kind = k; impl = e; delete loading[k]; return e; })();
+      try { return await loading[k]; } catch (err) { delete loading[k]; throw err; }
     },
     get kindNow() { return kind; },
+    isReady(k) { return !!ready[k]; },
     async synth(pref, text, voice, speed, onProgress) {
-      const e = await this.ensure(pref, onProgress);
+      const e = await this.ensure(pref, onProgress, this.kindOfVoice(pref, voice));
       return e.synth(text, voice, speed);
     }
   };
@@ -1178,13 +1225,21 @@ function langLabel(code) {
 function voiceOptionsFor(pref, ent) {
   if (Engine.kindFor(pref) !== 'apple') return voiceOptions(ent.voice);
   const sel = Engine.voiceFor(pref, ent), list = Engine.appleVoices;
-  if (!list.length) return `<option value="">Loading voices…</option>`;
-  const groups = new Map();
-  const order = l => /^en-GB/i.test(l) ? 0 : /^en-/i.test(l) ? 1 : /^cy/i.test(l) ? 2 : 3;
-  [...list].sort((a, b) => order(a.lang) - order(b.lang) || a.lang.localeCompare(b.lang) || (({ premium: 0, enhanced: 1 })[a.q] ?? 2) - (({ premium: 0, enhanced: 1 })[b.q] ?? 2) || a.name.localeCompare(b.name))
-    .filter(v => !/eloquence|speech\.synthesis\.|novelty/i.test(v.id))
-    .forEach(v => { const g = langLabel(v.lang); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(`<option value="${esc(v.id)}" ${v.id === sel ? 'selected' : ''}>${esc(v.name)}${v.q === 'premium' ? ' (Premium)' : v.q === 'enhanced' ? ' (Enhanced)' : ''}</option>`); });
-  return [...groups].map(([g, o]) => `<optgroup label="${esc(g)}">${o.join('')}</optgroup>`).join('');
+  const sys = !list.length
+    ? (Engine.appleVoicesLoaded ? `<option value="">${SYS_VOICES} default voice</option>` : `<option value="">Loading ${SYS_VOICES} voices…</option>`)
+    : (() => {
+      const groups = new Map();
+      const order = l => /^en-GB/i.test(l) ? 0 : /^en-/i.test(l) ? 1 : /^cy/i.test(l) ? 2 : 3;
+      const showQ = SYS_VOICES === 'Apple';
+      [...list].sort((a, b) => (a.q === 'personal' ? -1 : order(a.lang)) - (b.q === 'personal' ? -1 : order(b.lang)) || a.lang.localeCompare(b.lang) || (({ premium: 0, enhanced: 1 })[a.q] ?? 2) - (({ premium: 0, enhanced: 1 })[b.q] ?? 2) || a.name.localeCompare(b.name))
+        .filter(v => !/eloquence|speech\.synthesis\.|novelty/i.test(v.id))
+        .forEach(v => { const g = v.q === 'personal' ? 'Your Personal Voice' : `${SYS_VOICES} — ${langLabel(v.lang)}`; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(`<option value="${esc(v.id)}" ${v.id === sel ? 'selected' : ''}>${esc(v.name)}${showQ && v.q === 'premium' ? ' (Premium)' : showQ && v.q === 'enhanced' ? ' (Enhanced)' : ''}</option>`); });
+      return [...groups].map(([g, o]) => `<optgroup label="${esc(g)}">${o.join('')}</optgroup>`).join('');
+    })();
+  const kgroups = {};
+  for (const [id, n, g] of VOICES) (kgroups[g] = kgroups[g] || []).push(`<option value="${id}" ${id === sel ? 'selected' : ''}>${n} (Kokoro)</option>`);
+  const kok = Object.entries(kgroups).map(([g, o]) => `<optgroup label="Kokoro — ${g} · natural, slower">${o.join('')}</optgroup>`).join('');
+  return sys + kok;
 }
 
 /* ===== Follow-along captions: words highlighted while audio plays =====
@@ -1199,8 +1254,10 @@ const Captions = (() => {
     if (a >= b) return [0, data.length / sr];
     return [Math.max(0, a / sr - 0.03), Math.min(data.length / sr, (b + 1) / sr + 0.03)];
   }
-  function words(text, s, e) {
+  function words(text, s, e, times) {
     const ws = String(text).split(/\s+/).filter(Boolean);
+    // exact timings (from Apple speech recognition) when we have them for every word
+    if (times && times.length === ws.length) return ws.map((w, i) => ({ w, s: times[i][0], e: Math.max(times[i][1], times[i][0] + 0.02) }));
     const wt = ws.map(w => w.replace(/[^\p{L}\p{N}]/gu, '').length + 2 + (/[.!?]["'’”)]*$/.test(w) ? 6 : /[,;:—-]["'’”)]*$/.test(w) ? 3 : 0));
     const tot = wt.reduce((a, b) => a + b, 0) || 1;
     let t = s; const span = Math.max(0.01, e - s);
@@ -1208,7 +1265,7 @@ const Captions = (() => {
   }
   // Build markup for a list of segments [{text, s, e, who?, color?}]
   function html(segs) {
-    return segs.map((g, i) => `<p class="cseg" data-g="${i}">${g.who ? `<b class="cwho" style="color:${g.color || 'var(--accent)'}">${esc(g.who)}</b> ` : ''}${words(g.text, g.s, g.e).map(x => `<span class="cw" data-s="${x.s.toFixed(3)}" data-e="${x.e.toFixed(3)}">${esc(x.w)}</span>`).join(' ')}</p>`).join('');
+    return segs.map((g, i) => `<p class="cseg" data-g="${i}">${g.who ? `<b class="cwho" style="color:${g.color || 'var(--accent)'}">${esc(g.who)}</b> ` : ''}${words(g.text, g.s, g.e, g.times).map(x => `<span class="cw" data-s="${x.s.toFixed(3)}" data-e="${x.e.toFixed(3)}">${esc(x.w)}</span>`).join(' ')}</p>`).join('');
   }
   // Highlight the word at time t inside box; keep it in view
   function highlight(box, t) {
@@ -1234,7 +1291,7 @@ const Captions = (() => {
     return segs.map((g, i) => `${i + 1}\n${ts(g.s)} --> ${ts(g.e)}\n${g.who ? g.who + ': ' : ''}${g.text}\n`).join('\n');
   }
   /* ---- Speed reader (one word at a time, focus letter on a fixed point) ---- */
-  function flat(segs) { return segs.flatMap(g => words(g.text, g.s, g.e).map(x => Object.assign(x, { who: g.who, color: g.color }))); }
+  function flat(segs) { return segs.flatMap(g => words(g.text, g.s, g.e, g.times).map(x => Object.assign(x, { who: g.who, color: g.color }))); }
   function focusIndex(w) {
     const lead = w.length - w.replace(/^[^\p{L}\p{N}]+/u, '').length;
     const L = w.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N}]+$/u, '').length;
@@ -1263,6 +1320,311 @@ const Captions = (() => {
     el.querySelector('.rsvp-bar i').style.width = Math.max(0, Math.min(1, (t - (t0 || 0)) / span)) * 100 + '%';
   }
   return { speechBounds, words, html, highlight, srt, flat, rsvpHtml, rsvp, focusIndex };
+})();
+
+/* ===== Apple on-device AI (iPhone app). Every feature hides itself where it isn't available. ===== */
+const AI = (() => {
+  const P = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppleAI;
+  const st = { llm: false, vision: false, speech: false, images: false, llmReason: '' };
+  let loaded = false;
+  async function load() {
+    if (P()) { try { Object.assign(st, await P().status()); } catch (e) { console.warn('AppleAI', e); } }
+    loaded = true;
+    return st;
+  }
+  const has = k => !!st[k];
+  const onIPhone = () => !!P();
+  function reason() {
+    const r = st.llmReason || '';
+    if (/deviceNotEligible/i.test(r)) return 'needs an iPhone 15 Pro or newer';
+    if (/NotEnabled/i.test(r)) return 'turn on Apple Intelligence in Settings › Apple Intelligence & Siri';
+    if (/NotReady/i.test(r)) return 'Apple Intelligence is still downloading — try again later';
+    if (/iOS 26/i.test(r)) return 'needs iOS 26 or later';
+    return 'not available on this iPhone';
+  }
+  const exact = {
+    get on() { try { return has('speech') && localStorage.getItem('abs_exact') === '1'; } catch { return false; } },
+    set(v) { try { localStorage.setItem('abs_exact', v ? '1' : '0'); } catch {} }
+  };
+
+  /* ---------- text helpers ---------- */
+  const norm = s => String(s).toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
+  // split long text at paragraph breaks into pieces the on-device model can read in one go
+  function chunks(text, max) {
+    const paras = text.split(/\n\s*\n+/), out = []; let cur = '';
+    for (const p of paras) {
+      if (cur && (cur + '\n\n' + p).length > max) { out.push(cur); cur = ''; }
+      if (p.length > max) { for (let i = 0; i < p.length; i += max) out.push(p.slice(i, i + max)); continue; }
+      cur = cur ? cur + '\n\n' + p : p;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  /* ---------- who says each line ---------- */
+  function findQuotes(par, style) {
+    const out = []; let m;
+    if (style === 'single') {
+      const re = /(^|[\s(\[—–-])‘([\s\S]{1,1500}?)’(?=[\s.,;:!?)\]—–-]|$)/g;
+      while ((m = re.exec(par))) { const s = m.index + m[1].length; out.push({ start: s, end: s + m[0].length - m[1].length, text: par.slice(s, s + m[0].length - m[1].length) }); }
+    } else {
+      const re = /“[^”]{1,1500}”|"[^"\n]{1,1500}"/g;
+      while ((m = re.exec(par))) out.push({ start: m.index, end: m.index + m[0].length, text: m[0] });
+    }
+    return out;
+  }
+  const isNarr = s => !s || /^(the )?(narrator|unknown|none|unclear|n\/a)$/i.test(String(s).trim());
+  const cleanName = s => String(s || '').replace(/^["'‘“]+|["'’”.,;:!?]+$/g, '').trim();
+
+  async function tagText(text, castNames, narrator, onProgress) {
+    const style = (text.match(/‘/g) || []).length > (text.match(/[“"]/g) || []).length ? 'single' : 'double';
+    const byLower = new Map(castNames.map(n => [n.toLowerCase(), n]));
+    const paras = text.replace(/\r/g, '').split(/\n\s*\n+/);
+    let qid = 0;
+    const items = paras.map(p => {
+      const tagged = p.split('\n').some(l => { const m = SPEAKER_RE.exec(l.trim()); return m && byLower.has(m[1].trim().toLowerCase()); });
+      if (tagged || !p.trim()) return { keep: true, text: p };
+      return { text: p, quotes: findQuotes(p, style).map(q => Object.assign(q, { id: ++qid })) };
+    });
+    if (!qid) return { script: text, quotes: 0, assigned: 0, counts: new Map() };
+    // send paragraphs in batches, each quote labelled [Qn]
+    const batches = []; let cur = [], len = 0;
+    for (const it of items) {
+      if (it.keep || !it.quotes) { if (cur.length) { cur.push(it); len += it.text.length; } continue; }
+      if (len + it.text.length > 2600 && cur.some(x => x.quotes && x.quotes.length)) { batches.push(cur); cur = []; len = 0; }
+      cur.push(it); len += it.text.length;
+    }
+    if (cur.length) batches.push(cur);
+    const speaker = new Map(), found = new Map(byLower);
+    for (let b = 0; b < batches.length; b++) {
+      if (Progress.cancelled) throw new Error('Cancelled');
+      onProgress && onProgress(b / batches.length);
+      const passage = batches[b].map(it => {
+        if (!it.quotes || !it.quotes.length) return it.text;
+        let s = '', pos = 0;
+        for (const q of it.quotes) { s += it.text.slice(pos, q.start) + `[Q${q.id}]` + q.text; pos = q.end; }
+        return s + it.text.slice(pos);
+      }).join('\n\n');
+      if (!batches[b].some(it => it.quotes && it.quotes.length)) continue;
+      const r = await P().attributeQuotes({ passage, characters: [...found.values()].filter(n => n !== narrator) });
+      for (const q of r.quotes || []) {
+        const n = cleanName(q.speaker);
+        if (isNarr(n) || n.toLowerCase() === narrator.toLowerCase()) continue;
+        const key = n.toLowerCase();
+        if (!found.has(key)) found.set(key, n);
+        speaker.set(+q.id, found.get(key));
+      }
+    }
+    onProgress && onProgress(1);
+    // rebuild the script: narration lines for the narrator, quotes for whoever speaks them
+    const counts = new Map(); let assigned = 0;
+    const lines = items.map(it => {
+      if (it.keep || !it.quotes || !it.quotes.length) return it.text;
+      const segs = []; let pos = 0;
+      const push = (who, t) => { const last = segs[segs.length - 1]; if (last && last.who === who) last.text += ' ' + t; else segs.push({ who, text: t }); };
+      for (const q of it.quotes) {
+        const before = it.text.slice(pos, q.start).replace(/^[\s,;:—–-]+/, '').trim();
+        if (/[\p{L}\p{N}]/u.test(before)) push(narrator, before);
+        const who = speaker.get(q.id) || narrator;
+        if (who !== narrator) { assigned++; counts.set(who, (counts.get(who) || 0) + 1); }
+        push(who, q.text.trim());
+        pos = q.end;
+      }
+      const after = it.text.slice(pos).replace(/^[\s,;:—–-]+/, '').trim();
+      if (/[\p{L}\p{N}]/u.test(after)) push(narrator, after);
+      if (!segs.some(s => s.who !== narrator)) return it.text;   // nobody but the narrator: leave the paragraph alone
+      return segs.map(s => `${s.who}: ${s.text.replace(/\s*\n\s*/g, ' ')}`).join('\n');
+    });
+    return { script: lines.join('\n\n'), quotes: qid, assigned, counts };
+  }
+
+  async function findSpeakers() {
+    const p = S.project, ch = chapter();
+    const scope = p.chapters.filter(c => (c.script || '').trim()).length > 1
+      ? await ask('Find who speaks', 'Apple Intelligence reads the dialogue and works out which character says each line, then gives each character their own voice.', [{ label: 'This chapter', value: 'one', primary: true }, { label: 'Whole book', value: 'all' }, { label: 'Cancel', value: null }])
+      : 'one';
+    if (!scope) return;
+    const chs = scope === 'all' ? p.chapters.filter(c => (c.script || '').trim()) : [ch];
+    if (!chs.some(c => (c.script || '').trim())) return toast('Add some text to the script first.');
+    const narrator = p.cast[0].name;
+    let names = p.cast.map(c => c.name);
+    const results = [], total = new Map(); let quotes = 0, assigned = 0;
+    Progress.open('Finding who speaks');
+    try {
+      for (let i = 0; i < chs.length; i++) {
+        const c = chs[i];
+        const r = await tagText(c.script, names, narrator, f => Progress.set((i + f) / chs.length, `Reading “${c.title}”${chs.length > 1 ? ` (${i + 1} of ${chs.length})` : ''}…`));
+        results.push([c, r]); quotes += r.quotes; assigned += r.assigned;
+        for (const [n, k] of r.counts) { total.set(n, (total.get(n) || 0) + k); if (!names.some(x => x.toLowerCase() === n.toLowerCase())) names.push(n); }
+      }
+      if (!quotes) { Progress.close(); return toast('No dialogue in quotation marks was found.'); }
+      const fresh = [...total.keys()].filter(n => !p.cast.some(c => c.name.toLowerCase() === n.toLowerCase()));
+      let genders = new Map();
+      if (fresh.length) {
+        Progress.set(1, 'Choosing voices…');
+        const sample = chs.map(c => c.script).join('\n\n');
+        const at = Math.max(0, sample.indexOf(fresh[0]) - 300);
+        try { const g = await P().characterGenders({ names: fresh, passage: sample.slice(at, at + 2600) }); for (const x of g.characters || []) genders.set(cleanName(x.name).toLowerCase(), String(x.gender || '').toLowerCase()); } catch {}
+      }
+      Progress.close();
+      const list = [...total].sort((a, b) => b[1] - a[1]);
+      const el = openModal(`<h2>Characters found</h2>
+        <p class="small muted">${assigned} of ${quotes} lines of dialogue have a speaker. The rest stay with the ${esc(narrator)}. Check the script afterwards — you can change any line by editing the name before the colon.</p>
+        <div class="chlist">${list.map(([n, k]) => { const isNew = fresh.includes(n), g = genders.get(n.toLowerCase()); return `<div class="chrow"><span class="grow"><b>${esc(n)}</b><span class="small muted">${k} line${k === 1 ? '' : 's'}${isNew ? ` · new character${g === 'male' || g === 'female' ? ` (${g})` : ''}` : ''}</span></span></div>`; }).join('')}</div>
+        <div class="btns full"><button class="btn" data-fs="0">Cancel</button><button class="btn p" data-fs="1">Give them voices</button></div>`);
+      el.onclick = e => {
+        const b = e.target.closest('[data-fs]'); if (!b) return;
+        closeModal();
+        if (b.dataset.fs !== '1') return;
+        mutate(() => {
+          for (const n of fresh) addCast(n, genders.get(n.toLowerCase()));
+          for (const [c, r] of results) c.script = r.script;
+        });
+        toast(`Script updated with ${list.length} character${list.length === 1 ? '' : 's'}. Tap ${scope === 'all' ? 'Build whole book' : 'Build timeline'} next.`);
+      };
+    } catch (e) {
+      Progress.close();
+      if (e.message !== 'Cancelled') ask('Apple Intelligence', esc(e.message || e), [{ label: 'OK', primary: true }]); else toast('Stopped.');
+    }
+  }
+
+  /* ---------- pronunciation fixes ---------- */
+  const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const wordRe = o => new RegExp(`(?<![\\p{L}\\p{N}])${escRe(o)}(?![\\p{L}\\p{N}])`, 'gu');
+  async function fixPronunciation(text, onApply, onNone) {
+    const none = () => { if (onNone) onNone(); };
+    if (!text.trim()) { toast('There’s no text to check.'); return none(); }
+    const parts = chunks(text, 2200), fixes = new Map();
+    Progress.open('Checking pronunciation');
+    try {
+      for (let i = 0; i < parts.length; i++) {
+        if (Progress.cancelled) throw new Error('Cancelled');
+        Progress.set(i / parts.length, `Reading part ${i + 1} of ${parts.length}…`);
+        const r = await P().speechFixes({ text: parts[i] });
+        for (const f of r.fixes || []) {
+          const o = String(f.original || '').trim(), s = String(f.spoken || '').trim();
+          if (!o || !s || o === s || o.length > 40 || fixes.has(o)) continue;
+          const n = (text.match(wordRe(o)) || []).length;
+          if (n) fixes.set(o, { s, n });
+        }
+      }
+    } catch (e) {
+      Progress.close();
+      if (e.message !== 'Cancelled') await ask('Apple Intelligence', esc(e.message || e), [{ label: 'OK', primary: true }]); else toast('Stopped.');
+      return none();
+    }
+    Progress.close();
+    if (!fixes.size) { toast('Nothing needs fixing — it should all read well.'); return none(); }
+    const list = [...fixes];
+    const el = openModal(`<h2>Read these differently?</h2>
+      <p class="small muted">Untick any you want to keep as they are.</p>
+      <div class="chlist">${list.map(([o, f], i) => `<label class="chrow"><input type="checkbox" data-fx="${i}" checked style="accent-color:var(--accent)"><span class="grow"><b>${esc(o)} → ${esc(f.s)}</b><span class="small muted">${f.n} time${f.n === 1 ? '' : 's'}</span></span></label>`).join('')}</div>
+      <div class="btns full"><button class="btn" data-fxa="0">Cancel</button><button class="btn p" data-fxa="1">Apply</button></div>`);
+    el.onclick = e => {
+      const b = e.target.closest('[data-fxa]'); if (!b) return;
+      const picked = [...el.querySelectorAll('[data-fx]')].filter(x => x.checked).map(x => list[+x.dataset.fx]);
+      closeModal();
+      if (b.dataset.fxa !== '1' || !picked.length) return none();
+      let out = text, n = 0;
+      for (const [o, f] of picked.sort((a, b) => b[0].length - a[0].length)) out = out.replace(wordRe(o), () => { n++; return f.s; });
+      onApply(out, n);
+    };
+  }
+
+  /* ---------- exact word timing ---------- */
+  function pcm16b64(f32) {
+    const a = new Int16Array(f32.length);
+    for (let i = 0; i < f32.length; i++) { const v = Math.max(-1, Math.min(1, f32[i])); a[i] = v < 0 ? v * 32768 : v * 32767; }
+    const u = new Uint8Array(a.buffer); let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  // line up the recognised words with the script's words, then fill any gaps in proportion to word length
+  function align(textWords, rec, dur) {
+    const A = textWords.map(norm), B = rec.map(r => norm(r.word));
+    const n = A.length, m = B.length, W = m + 1, D = new Uint16Array((n + 1) * W);
+    const eq = (x, y) => x && y && (x === y || (x.length >= 4 && y.length >= 4 && (x.startsWith(y) || y.startsWith(x))));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+      D[i * W + j] = eq(A[i], B[j]) ? D[(i + 1) * W + j + 1] + 1 : Math.max(D[(i + 1) * W + j], D[i * W + j + 1]);
+    const t = new Array(n).fill(null);
+    for (let i = 0, j = 0; i < n && j < m;) {
+      if (eq(A[i], B[j])) { t[i] = [+rec[j].start, +rec[j].start + Math.max(0.05, rec[j].dur != null ? +rec[j].dur : rec[j].end - rec[j].start)]; i++; j++; }
+      else if (D[(i + 1) * W + j] >= D[i * W + j + 1]) i++; else j++;
+    }
+    const weight = i => textWords[i].replace(/[^\p{L}\p{N}]/gu, '').length + 2;
+    let i = 0;
+    while (i < n) {
+      if (t[i]) { i++; continue; }
+      let j = i; while (j < n && !t[j]) j++;
+      const s0 = i ? t[i - 1][1] : 0, e0 = j < n ? t[j][0] : dur;
+      let tot = 0; for (let k = i; k < j; k++) tot += weight(k);
+      let at = s0;
+      for (let k = i; k < j; k++) { const d = Math.max(0, e0 - s0) * weight(k) / tot; t[k] = [at, at + d]; at += d; }
+      i = j;
+    }
+    return t.map(([a, b]) => [Math.round(a * 1000) / 1000, Math.round(b * 1000) / 1000]);
+  }
+  async function timeWords(text, f32, sr) {
+    const words = String(text).split(/\s+/).filter(Boolean);
+    if (!words.length) return null;
+    const r = await P().wordTimes({ pcm16: pcm16b64(f32), sampleRate: sr, locale: 'en-GB' });
+    const rec = (r.words || []).filter(w => w && w.word);
+    if (rec.length < Math.max(1, words.length * 0.3)) return null;   // recogniser heard too little to trust
+    return align(words, rec, f32.length / sr);
+  }
+
+  /* ---------- titles, description, cover ---------- */
+  async function suggest(kind, text) {
+    const r = await P().suggest({ kind, text: text.slice(0, 7000) });
+    return String(r.text || '').replace(/^["'‘“]+|["'’”]+$/g, '').trim();
+  }
+  async function cover(prompt) {
+    const r = await P().createCover({ prompt: prompt.slice(0, 600) });
+    return 'data:image/jpeg;base64,' + r.jpeg;
+  }
+
+  /* ---------- Live Text page reading -> the scanner's word/line format ---------- */
+  async function readImage(canvas, onProgress) {
+    onProgress && onProgress(0.2, 'Reading text with Live Text…');
+    const image = canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
+    const r = await P().recognizeText({ image });
+    onProgress && onProgress(1, 'Reading text with Live Text…');
+    const lines = (r.lines || []).filter(l => l.text && l.text.trim()).map(l => ({
+      text: l.text, bbox: l.box, conf: l.conf,
+      words: (l.words && l.words.length ? l.words : [{ text: l.text, box: l.box }]).map(w => ({ text: w.text, bbox: w.box, confidence: (l.conf || 0) * 100 }))
+    }));
+    // group lines into paragraphs from gaps and indents
+    const paras = [];
+    if (lines.length) {
+      const hs = lines.map(l => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b), mh = hs[hs.length >> 1] || 10;
+      const gaps = []; for (let i = 1; i < lines.length; i++) { const g = lines[i].bbox.y0 - lines[i - 1].bbox.y1; if (g > -mh) gaps.push(g); }
+      gaps.sort((a, b) => a - b);
+      const normal = gaps.length ? gaps[gaps.length >> 1] : 0;
+      const xs = lines.map(l => l.bbox.x0).sort((a, b) => a - b), left = xs[Math.floor(xs.length * 0.25)];
+      let cur = [];
+      lines.forEach((l, i) => {
+        if (i) {
+          const prev = lines[i - 1], g = l.bbox.y0 - prev.bbox.y1, h = l.bbox.y1 - l.bbox.y0, ph = prev.bbox.y1 - prev.bbox.y0;
+          const indent = l.bbox.x0 - left > mh * 0.8 && l.bbox.x0 - left < mh * 8;
+          const newCol = g < -mh * 2;
+          if (g > normal + mh * 0.6 || indent || newCol || h > mh * 1.25 || ph > mh * 1.25) { paras.push(cur); cur = []; }
+        }
+        cur.push(l);
+      });
+      if (cur.length) paras.push(cur);
+    }
+    const conf = lines.length ? lines.reduce((a, l) => a + (l.conf || 0), 0) / lines.length * 100 : 0;
+    return { paragraphs: paras.map(ls => ({ lines: ls })), confidence: conf, rotateRadians: 0, text: lines.map(l => l.text).join('\n') };
+  }
+
+  /* ---------- Personal Voice ---------- */
+  async function personalVoice() {
+    const tts = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppleTTS;
+    if (!tts || !tts.personalVoice) return 'unsupported';
+    try { return (await tts.personalVoice()).status; } catch { return 'unsupported'; }
+  }
+
+  return { load, has, onIPhone, reason, exact, findSpeakers, fixPronunciation, timeWords, suggest, cover, readImage, personalVoice, _align: align, _tag: tagText };
 })();
 
 /* ===== Scan a page: photo -> text (Tesseract.js, runs on the device) ===== */
@@ -1357,7 +1719,11 @@ const OCR = (() => {
   }
   // Read the shadow-proof version first (best on real photos); if unsure, also try the plain
   // greyscale version and keep whichever the reader is more confident about
-  async function recognizeBest(grey, onProgress) {
+  async function recognizeBest(grey, onProgress, color) {
+    // iPhone app: Apple's Live Text reader is far more accurate; fall back to the built-in scanner if it fails
+    if (typeof AI !== 'undefined' && AI.has('vision')) {
+      try { const d = await AI.readImage(color || grey, onProgress); if (d.paragraphs.length) return d; } catch (e) { console.warn('Live Text failed', e); }
+    }
     onProgress && onProgress(0, 'Loading the page scanner…');
     await worker();
     const a = await recognize(threshold(grey), f => onProgress && onProgress(f * 0.5, null), 'Reading text');
@@ -1620,7 +1986,7 @@ const Scan = (() => {
         if (!area) { ScanView.close(); if (existing || texts.length) review([existing, ...texts].filter(Boolean).join('\n\n'), null, onUse); return; }
         Progress.open('Reading text');
         let data;
-        try { data = await OCR.recognizeBest(area.grey, (f, m) => Progress.set(f, m)); }
+        try { data = await OCR.recognizeBest(area.grey, (f, m) => Progress.set(f, m), area.color); }
         catch (e) {
           Progress.close(); ScanView.close();
           if (e.message !== 'Cancelled') ask('Couldn’t scan', esc(e.message || e), [{ label: 'OK', primary: true }]);
@@ -1649,6 +2015,7 @@ const Scan = (() => {
       <textarea id="scan-txt" style="min-height:42vh">${esc(text)}</textarea>
       <div class="small muted" id="scan-n" style="text-align:right">${text.length.toLocaleString()} characters</div>
       <div class="btns full"><button class="btn" data-sc="more-cam">+ Scan another page</button><button class="btn" data-sc="more-lib">+ Photo</button></div>
+      ${typeof AI !== 'undefined' && AI.has('llm') ? `<div class="btns full"><button class="btn ai" data-sc="fix">${ICON.sparkle} Fix pronunciation</button></div>` : ''}
       <div class="btns full"><button class="btn" data-sc="cancel">Cancel</button><button class="btn p" data-sc="use" style="flex:2">Use this text</button></div>`);
     const ta = $('#scan-txt', el);
     ta.oninput = () => { $('#scan-n', el).textContent = ta.value.length.toLocaleString() + ' characters'; };
@@ -1657,10 +2024,139 @@ const Scan = (() => {
       const cur = ta.value.trim();
       if (b.dataset.sc === 'cancel') return closeModal();
       if (b.dataset.sc === 'use') { closeModal(); if (cur) onUse(cur); return; }
+      if (b.dataset.sc === 'fix') { AI.fixPronunciation(cur, (t, n) => { review(t, null, onUse); toast(`Changed ${n} word${n === 1 ? '' : 's'}.`); }, () => review(cur, conf, onUse)); return; }
       start(b.dataset.sc === 'more-cam', onUse, cur);
     };
   }
-  return { start };
+  return { start, review };
+})();
+
+/* ===== Open a PDF: text PDFs are read directly; picture-only pages are scanned ===== */
+const PDFImport = (() => {
+  let libP = null;
+  function loadLib() {
+    if (window.pdfjsLib) return Promise.resolve();
+    if (!libP) libP = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'vendor/pdfjs/pdf.min.js';
+      s.onload = () => { try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js'; } catch {} res(); };
+      s.onerror = () => { libP = null; rej(new Error('Couldn’t load the PDF reader.')); };
+      document.head.appendChild(s);
+    });
+    return libP;
+  }
+
+  // Group a page's text pieces into lines, then lines into paragraphs (gaps and indents)
+  function pageLines(items, pageH) {
+    const pieces = items.filter(it => typeof it.str === 'string' && it.str.length).map(it => {
+      const x = it.transform[4], yb = it.transform[5], h = Math.abs(it.height || it.transform[3]) || 10;
+      return { s: it.str, x0: x, x1: x + (it.width || 0), y: pageH - yb, h };
+    });
+    pieces.sort((a, b) => a.y - b.y || a.x0 - b.x0);
+    const lines = [];
+    for (const p of pieces) {
+      const L = lines[lines.length - 1];
+      if (L && Math.abs(p.y - L.y) < Math.max(2, Math.min(p.h, L.h) * 0.5)) L.parts.push(p);
+      else lines.push({ y: p.y, h: p.h, parts: [p] });
+    }
+    return lines.map(L => {
+      L.parts.sort((a, b) => a.x0 - b.x0);
+      let t = '', prev = null;
+      for (const p of L.parts) {
+        if (prev) { const gap = p.x0 - prev.x1; if (gap > L.h * 0.18 && !/\s$/.test(t) && !/^\s/.test(p.s)) t += ' '; }
+        t += p.s; prev = p;
+      }
+      const h = Math.max(...L.parts.map(p => p.h));
+      return { text: t.replace(/\s+/g, ' ').trim(), x0: L.parts[0].x0, x1: prev.x1, y0: L.y - h, y1: L.y, h };
+    }).filter(l => l.text);
+  }
+  function paragraphs(lines) {
+    if (!lines.length) return '';
+    const hs = lines.map(l => l.h).sort((a, b) => a - b), mh = hs[hs.length >> 1] || 10;
+    const gaps = []; for (let i = 1; i < lines.length; i++) { const g = lines[i].y0 - lines[i - 1].y1; if (g > -mh) gaps.push(g); }
+    gaps.sort((a, b) => a - b);
+    const normal = gaps.length ? gaps[gaps.length >> 1] : 0;
+    const xs = lines.map(l => l.x0).sort((a, b) => a - b), left = xs[Math.floor(xs.length * 0.25)];
+    let out = '';
+    lines.forEach((l, i) => {
+      if (i) {
+        const g = l.y0 - lines[i - 1].y1;
+        const indent = l.x0 - left > mh * 0.8 && l.x0 - left < mh * 8;
+        const heading = l.h > mh * 1.15 || lines[i - 1].h > mh * 1.15;   // bigger type = a heading on its own
+        out += g > normal + mh * 0.6 || indent || heading ? '\n\n' : '\n';
+      }
+      out += l.text;
+    });
+    return out;
+  }
+  // Running heads and footers repeat on most pages (book title, chapter name, page numbers): drop them
+  function dropRepeats(pages) {
+    if (pages.length < 2) return pages;
+    const key = s => s.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
+    const count = new Map();
+    for (const ls of pages) { const ends = new Set([ls[0], ls[1], ls[ls.length - 1], ls[ls.length - 2]].filter(Boolean).map(l => key(l.text))); for (const k of ends) count.set(k, (count.get(k) || 0) + 1); }
+    const bad = new Set([...count].filter(([k, n]) => n >= Math.max(2, pages.length * (pages.length < 6 ? 0.6 : 0.3)) && k.length < 80 && !/^(chapter|part|prologue|epilogue)\b/.test(k)).map(([k]) => k));
+    return pages.map(ls => ls.filter((l, i) => !((i < 2 || i >= ls.length - 2) && bad.has(key(l.text)))));
+  }
+
+  async function read(file, onProgress) {
+    await loadLib();
+    let doc;
+    try { doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+    catch (e) { throw new Error(/password/i.test(e && e.name + e.message) ? 'This PDF is password-protected. Remove the password and try again.' : 'This file couldn’t be opened as a PDF.'); }
+    const n = doc.numPages, linesPerPage = [], scannedPages = [];
+    for (let i = 1; i <= n; i++) {
+      if (Progress.cancelled) throw new Error('Cancelled');
+      onProgress && onProgress((i - 1) / n, `Reading page ${i} of ${n}…`);
+      const page = await doc.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+      const lines = pageLines(tc.items, vp.height);
+      if (lines.reduce((a, l) => a + l.text.replace(/\s/g, '').length, 0) >= 25) { linesPerPage.push(lines); continue; }
+      // picture-only page (a scan): render it and read it like a photo
+      const scale = Math.min(3, 2200 / Math.max(vp.width, vp.height));
+      const v2 = page.getViewport({ scale });
+      const cv = document.createElement('canvas'); cv.width = Math.round(v2.width); cv.height = Math.round(v2.height);
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+      await page.render({ canvasContext: g, viewport: v2 }).promise;
+      const { grey } = OCR.crop(cv, { x: 0, y: 0, w: cv.width, h: cv.height });
+      const data = await OCR.recognizeBest(grey, (f, m) => onProgress && onProgress((i - 1 + f) / n, `Scanning page ${i} of ${n} (picture page)…`), cv);
+      const words = OCR.wordsOf(data);
+      linesPerPage.push(words.length ? [{ text: '\u0000OCR\u0000' + OCR.textOf(words), x0: 0, x1: 0, y0: 0, y1: 0, h: 1 }] : []);
+      scannedPages.push(i);
+    }
+    const kept = dropRepeats(linesPerPage);
+    const text = kept.map(ls => ls.length === 1 && ls[0].text.startsWith('\u0000OCR\u0000') ? ls[0].text.slice(5) : OCR.clean(paragraphs(ls))).filter(Boolean).join('\n\n');
+    // re-join a paragraph split across a page break (page ends mid-sentence, next starts lower-case)
+    const joined = text.replace(/([a-z,;—-])\n\n([a-z])/g, (m, a, b) => a === '-' ? b : a + ' ' + b);
+    return { text: OCR.clean(joined), pages: n, scanned: scannedPages.length };
+  }
+
+  function pick() {
+    return new Promise(res => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'application/pdf,.pdf'; inp.style.display = 'none';
+      inp.onchange = () => { const f = inp.files[0]; inp.remove(); res(f || null); };
+      inp.oncancel = () => { inp.remove(); res(null); };
+      document.body.appendChild(inp); inp.click();
+    });
+  }
+  // Pick a PDF, read it, then hand the text on (after an editable review in Quick speech)
+  async function start(onText) {
+    const file = await pick(); if (!file) return;
+    Progress.open('Opening PDF');
+    let r;
+    try { r = await read(file, (f, m) => Progress.set(f, m)); }
+    catch (e) {
+      Progress.close();
+      if (e.message !== 'Cancelled') ask('Couldn’t open PDF', esc(e.message || e), [{ label: 'OK', primary: true }]); else toast('Stopped.');
+      return;
+    }
+    Progress.close();
+    if (!r.text.trim()) return ask('No text found', 'This PDF doesn’t seem to contain any readable text.', [{ label: 'OK', primary: true }]);
+    onText(r.text, r, file.name.replace(/\.pdf$/i, ''));
+  }
+  return { start, read };
 })();
 
 /* ===== App state & utilities ===== */
@@ -1688,6 +2184,8 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
+  sparkle: '<svg width="16" height="16" style="vertical-align:-3px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/><path d="M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z"/></svg>',
+  pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8.5 17v-4h1.3a1.3 1.3 0 0 1 0 2.6H8.5M13 13v4h1a2 2 0 0 0 0-4z"/></svg>',
   photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
   cut: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg>',
 };
@@ -1701,7 +2199,7 @@ const S = {
 const chapter = () => S.project && (S.project.chapters.find(c => c.id === S.chapterId) || S.project.chapters[0]);
 const castById = id => S.project.cast.find(c => c.id === id) || S.project.cast[0];
 const trackById = id => chapter().tracks.find(t => t.id === id);
-const genKey = cast => { const e = S.project ? S.project.engine : 'auto'; return `${Engine.kindFor(e)}|${Engine.voiceFor(e, cast)}|${cast.speed}`; };
+const genKey = cast => { const e = S.project ? S.project.engine : 'auto', v = Engine.voiceFor(e, cast); return `${Engine.kindOfVoice(e, v)}|${v}|${cast.speed}`; };
 // mark ready clips whose voice settings no longer match as needing regeneration; returns how many
 function markStale(castId) {
   let n = 0;
@@ -1770,6 +2268,7 @@ const Progress = {
     const el = openModal(`<h2>${esc(title)}</h2><div class="bar"><i id="pgb"></i></div><div id="pgt" class="small muted">Starting…</div><div id="pgx"></div>${cancellable ? '<div class="btns full"><button class="btn" id="pgc">Cancel</button></div>' : ''}`);
     const c = $('#pgc', el); if (c) c.onclick = () => { this.cancelled = true; c.disabled = true; c.textContent = 'Cancelling…'; };
   },
+  eta(text) { const x = $('#pgx'); if (x) { x.className = 'small eta'; x.textContent = text || ''; } },
   set(frac, text) { const b = $('#pgb'), t = $('#pgt'); if (b && frac != null) b.style.width = clamp(frac, 0, 1) * 100 + '%'; if (t && text) t.textContent = text; },
   close() { closeModal(); }
 };
@@ -1889,33 +2388,119 @@ function splitBook(text) {
   return out.map(c => ({ title: c.title, script: c.lines.join('\n').trim() })).filter(c => c.script || out.length === 1);
 }
 
+/* ---------- time estimates: learn how fast each kind of voice is on this device ---------- */
+const Speed = {
+  defaults: { apple: 60, native: 20, web: window.desktop ? 14 : 7, mock: 400 },
+  get(kind) { try { const v = +localStorage.getItem('abs_cps_' + kind); if (v > 0) return v; } catch {} return this.defaults[kind] || 10; },
+  known(kind) { try { return +localStorage.getItem('abs_cps_' + kind) > 0; } catch { return false; } },
+  add(kind, chars, secs) {
+    if (!(secs > 0.05) || chars < 5) return;
+    const r = chars / secs, old = this.known(kind) ? this.get(kind) : r;
+    try { localStorage.setItem('abs_cps_' + kind, String(old * 0.7 + r * 0.3)); } catch {}
+  }
+};
+const clipKind = c => { const p = S.project, cast = castById(c.castId); return Engine.kindOfVoice(p.engine, Engine.voiceFor(p.engine, cast)); };
+// seconds to speak these clips, from what this device has managed before (plus Kokoro's one-off download)
+function estimateSecs(clips, kindOf) {
+  let s = 0; const kinds = new Set();
+  clips.forEach((c, j) => { const k = kindOf(c, j); kinds.add(k); s += c.text.length / Speed.get(k) + 0.25; });
+  if (kinds.has('web') && !Engine.isReady('web')) s += window.desktop ? 25 : 60;
+  return { secs: s, rough: [...kinds].some(k => !Speed.known(k)) };
+}
+function fmtEta(secs) {
+  secs = Math.max(0, Math.round(secs));
+  if (secs < 45) return 'under a minute';
+  const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
+  if (h) return `${h} hour${h === 1 ? '' : 's'}${m ? ` ${m} min` : ''}`;
+  return `${Math.max(1, m)} minute${m === 1 ? '' : 's'}`;
+}
+const clockAt = secs => new Date(Date.now() + secs * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const aboutEta = (secs, rough) => secs < 45 ? 'under a minute' : `${rough ? 'roughly' : 'about'} ${fmtEta(secs)}`;
+function etaText(est) { return `${aboutEta(est.secs, est.rough)}${est.secs > 90 ? ` (done around ${clockAt(est.secs)})` : ''}`; }
+function etaLine(secs, rough, pct, first) { return `${first ? 'Estimated: ' : ''}${aboutEta(secs, rough)} left${secs > 90 ? ` · done around ${clockAt(secs)}` : ''} · ${pct}% done`; }
+
+/* ---------- where the book is up to ---------- */
+const pendingClip = c => c.kind === 'tts' && !c.cut && c.status !== 'ready';
+function chapterState(c) {
+  const tts = c.clips.filter(k => k.kind === 'tts' && !k.cut);
+  if (!tts.length) return (c.script || '').trim() ? 'unbuilt' : 'empty';
+  return tts.some(k => k.status !== 'ready') ? 'partial' : 'done';
+}
+function bookStatus(p) {
+  const st = p.chapters.map(chapterState);
+  const count = s => st.filter(x => x === s).length;
+  return { done: count('done'), partial: count('partial'), unbuilt: count('unbuilt'), empty: count('empty'), total: p.chapters.length,
+    remaining: p.chapters.filter((c, i) => st[i] === 'partial' || st[i] === 'unbuilt') };
+}
+function remainingEstimate(p) {
+  // unbuilt chapters: estimate from their text, spoken by the narrator's voice
+  const narr = p.cast[0], nk = Engine.kindOfVoice(p.engine, Engine.voiceFor(p.engine, narr));
+  const pseudo = [];
+  for (const c of p.chapters) {
+    const s = chapterState(c);
+    if (s === 'partial') pseudo.push(...c.clips.filter(pendingClip).map(k => ({ text: k.text, k: clipKind(k) })));
+    if (s === 'unbuilt') pseudo.push(...c.script.split(/\n\s*\n+/).filter(x => x.trim()).map(x => ({ text: x, k: nk })));
+  }
+  return { est: estimateSecs(pseudo, x => x.k), clips: pseudo.length };
+}
+function progressCardHtml(p) {
+  if (p.chapters.length < 2) return '';
+  const b = bookStatus(p);
+  if (!b.done && !b.partial) return '';
+  if (!b.remaining.length) return `<div class="card bookprog"><h2>Book progress</h2><div class="pbar"><i style="width:100%"></i></div><p class="small muted">All ${b.done} chapter${b.done === 1 ? '' : 's'} with text ${b.done === 1 ? 'is' : 'are'} converted.</p></div>`;
+  const { est } = remainingEstimate(p);
+  const pct = Math.round(b.done / Math.max(1, b.done + b.remaining.length) * 100);
+  return `<div class="card bookprog"><h2>Book progress</h2>
+    <div class="pbar"><i style="width:${pct}%"></i></div>
+    <p class="small muted">${b.done} of ${b.done + b.remaining.length} chapters converted · ${b.remaining.length} to go, ${etaText(est)}</p>
+    <div class="btns full"><button class="btn p" data-book="rest">Convert remaining ${b.remaining.length} chapter${b.remaining.length === 1 ? '' : 's'}</button></div></div>`;
+}
+async function convertRemaining() {
+  const p = S.project, b = bookStatus(p);
+  if (!b.remaining.length) return toast('Every chapter with text is already converted.');
+  const { est } = remainingEstimate(p);
+  const names = b.remaining.map(c => c.title);
+  if (!await ask('Convert remaining chapters?', `${b.remaining.length} chapter${b.remaining.length === 1 ? '' : 's'} (${esc(names.slice(0, 3).join(', '))}${names.length > 3 ? '…' : ''}) will be converted, ${etaText(est)}. Chapters already done are left as they are. You can stop at any time and carry on later.`, [{ label: 'Cancel', value: false }, { label: 'Convert', value: true, primary: true }])) return;
+  const unbuilt = b.remaining.filter(c => chapterState(c) === 'unbuilt');
+  if (unbuilt.length) mutate(() => unbuilt.forEach(c => { buildTimeline(c); reflow(c); }), { render: false });
+  await generate(b.remaining.flatMap(c => c.clips), 'Converting remaining chapters');
+  render();
+}
+
 /* ---------- generation ---------- */
 async function generate(clips, title) {
   const p = S.project;
   const todo = clips.filter(c => c.kind === 'tts' && !c.cut && c.status !== 'ready');
   if (!todo.length) { toast('All speech is already generated.'); return true; }
   Progress.open(title || 'Generating speech');
-  const t0 = performance.now(); let doneChars = 0; const totalChars = todo.reduce((a, c) => a + c.text.length, 0);
+  const chOf = new Map(); p.chapters.forEach(ch => ch.clips.forEach(k => chOf.set(k.id, ch.title)));
+  const multi = new Set(todo.map(c => chOf.get(c.id))).size > 1;
+  const t0 = performance.now();
+  const kinds = todo.map(clipKind);
   try {
     await Engine.ensure(p.engine, (f, msg) => Progress.set(f, msg));
     for (let i = 0; i < todo.length; i++) {
       if (Progress.cancelled) throw new Error('Cancelled');
       const c = todo[i], cast = castById(c.castId);
-      const el = (performance.now() - t0) / 1000;
-      const eta = doneChars ? el / doneChars * (totalChars - doneChars) : 0;
-      Progress.set(i / todo.length, `Clip ${i + 1} of ${todo.length} · ${cast.name} (${Engine.voiceLabel(p.engine, cast)})${eta > 5 ? ` · about ${fmtLong(eta)} left` : ''}`);
+      const chT = todo.length && multi ? ` · ${chOf.get(c.id) || ''}` : '';
+      Progress.set(i / todo.length, `Clip ${i + 1} of ${todo.length}${chT} · ${cast.name} (${Engine.voiceLabel(p.engine, cast)})`);
+      const left = estimateSecs(todo.slice(i), (_, j) => kinds[i + j]);
+      Progress.eta(etaLine(left.secs, left.rough && !i, Math.round(i / todo.length * 100), !i));
       try {
-        const r = await Engine.synth(p.engine, c.text, Engine.voiceFor(p.engine, cast), cast.speed);
+        const k = kinds[i], warm = Engine.isReady(k), ts = performance.now();
+        const r = await Engine.synth(p.engine, c.text, Engine.voiceFor(p.engine, cast), cast.speed, (f, m) => Progress.set(f, m));
+        if (warm) Speed.add(k, c.text.length, (performance.now() - ts) / 1000);
         const ch = await resampleChannels([r.data], r.sr, p.sampleRate, 1);
         const id = await AudioLib.save(ch, p.sampleRate);
         const [vs, ve] = Captions.speechBounds(ch[0], p.sampleRate);
-        Object.assign(c, { audioId: id, dur: ch[0].length / p.sampleRate, genDur: ch[0].length / p.sampleRate, vs, ve, offset: 0, status: 'ready', genKey: genKey(cast), error: null });
+        let wt = null;
+        if (AI.exact.on) { Progress.set(null, `Timing words · clip ${i + 1} of ${todo.length}`); try { wt = await AI.timeWords(c.text, ch[0], p.sampleRate); } catch (e) { console.warn('word timing', e); } }
+        Object.assign(c, { audioId: id, dur: ch[0].length / p.sampleRate, genDur: ch[0].length / p.sampleRate, vs, ve, wt, offset: 0, status: 'ready', genKey: genKey(cast), error: null });
       } catch (e) {
         if (Progress.cancelled) throw e;
         c.status = 'error'; c.error = e.message || String(e);
         console.error(e);
       }
-      doneChars += c.text.length;
       for (const chp of p.chapters) reflow(chp);
       save();
       if (S.tab === 'studio') Studio.renderTimeline();
@@ -1963,7 +2548,7 @@ async function renderHome(app) {
         const n = p.chapters.reduce((a, c) => a + c.clips.length, 0);
         return `<div class="item" data-open="${p.id}">
           <div class="cover-sm" style="${p.cover ? `background-image:url(${p.cover})` : ''}">${p.cover ? '' : esc((p.title || '?')[0].toUpperCase())}</div>
-          <div class="grow"><b>${esc(p.title)}</b><span class="small muted">${p.chapters.length} chapter${p.chapters.length === 1 ? '' : 's'} · ${n} clips · ${p.cast.length} voice${p.cast.length === 1 ? '' : 's'}</span></div>
+          <div class="grow"><b>${esc(p.title)}</b><span class="small muted">${(() => { const st = p.chapters.map(chapterState), d = st.filter(s => s === 'done').length, todo = st.filter(s => s === 'partial' || s === 'unbuilt').length; return p.chapters.length > 1 && d && todo ? `${d} of ${d + todo} chapters converted` : `${p.chapters.length} chapter${p.chapters.length === 1 ? '' : 's'} · ${n} clips`; })()} · ${p.cast.length} voice${p.cast.length === 1 ? '' : 's'}</span></div>
           <button class="btn sm" data-more="${p.id}">•••</button></div>`;
       }).join('')}</div>` : `<div class="empty" style="padding:20px"><p class="small">No projects yet. A project holds a whole book: chapters, a voice for each character, a multi-track timeline for music and effects, and audiobook export (M4B, MP3, M4A, WAV).</p></div>`}
       <div style="height:8px"></div>
@@ -2044,7 +2629,10 @@ async function onProjectClick(e) {
       const i = p.chapters.indexOf(ch);
       const act = await ask(ch.title, `Chapter ${i + 1} of ${p.chapters.length}`, [
         { label: 'Rename', value: 'ren' }, { label: 'Move up', value: 'up' }, { label: 'Move down', value: 'down' }, { label: 'Duplicate', value: 'dup' },
-        { label: 'Delete chapter', value: 'del', danger: true }, { label: 'Cancel', value: null }]);
+        ...(AI.has('llm') ? [{ label: 'Suggest a title (Apple Intelligence)', value: 'ai1' }, { label: 'Suggest titles for all chapters', value: 'aiall' }] : []),
+        { label: 'Delete chapter', value: 'del', danger: true }, { label: 'Select chapters to delete…', value: 'many', danger: true }, { label: 'Cancel', value: null }]);
+      if (act === 'many') return chapterPicker();
+      if (act === 'ai1' || act === 'aiall') return suggestTitles(act === 'aiall' ? p.chapters : [ch]);
       if (act === 'ren') { const t = await promptText('Rename chapter', ch.title); if (t) mutate(() => { ch.title = t; }); }
       if (act === 'up' && i > 0) mutate(() => { p.chapters.splice(i, 1); p.chapters.splice(i - 1, 0, ch); });
       if (act === 'down' && i < p.chapters.length - 1) mutate(() => { p.chapters.splice(i, 1); p.chapters.splice(i + 1, 0, ch); });
@@ -2073,14 +2661,18 @@ function renderScript(main) {
         <button class="btn p" data-s="build">Build timeline</button>
         <button class="btn" data-s="gen">Generate audio</button>
       </div>
+      ${p.chapters.length > 1 ? `<div class="btns full"><button class="btn" data-s="buildall">Build whole book (${p.chapters.length} chapters)</button></div>` : ''}
       <div class="btns">
         <button class="btn sm" data-s="scan-cam">${ICON.camera.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Scan page</button>
         <button class="btn sm" data-s="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button>
+        <button class="btn sm" data-s="pdf">${ICON.pdf.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} PDF</button>
         <button class="btn sm" data-s="speakers">Find characters</button>
+        ${AI.has('llm') ? `<button class="btn sm ai" data-s="ai-speak">${ICON.sparkle} Find who speaks</button><button class="btn sm ai" data-s="ai-fix">${ICON.sparkle} Fix pronunciation</button>` : ''}
         <button class="btn sm" data-s="book">Import whole book…</button>
         <label class="btn sm">Open .txt<input type="file" accept=".txt,text/plain" id="txtfile" hidden></label>
       </div>
     </div>
+    ${progressCardHtml(p)}
     <div class="card small muted">
       <b>Tips.</b> “Build timeline” turns each paragraph or speaker line into a clip on that character's track. Rebuilding after edits keeps audio for lines you didn't change. Use “Import whole book” to split text into chapters at headings like “# Title” or “Chapter 3”.
     </div></div>`;
@@ -2088,6 +2680,7 @@ function renderScript(main) {
   ta.oninput = () => { ch.script = ta.value; save(); const b = parseScript(ta.value, p.cast, p.paraGap, p.lineGap); $('#scr-info').textContent = `${b.length} line${b.length === 1 ? '' : 's'} · edits not on the timeline until you rebuild`; };
   $('#txtfile').onchange = async ev => { const f = ev.target.files[0]; if (!f) return; const txt = await f.text(); importBook(txt); };
   main.onclick = async e => {
+    if (e.target.closest('[data-book=rest]')) return convertRemaining();
     const b = e.target.closest('[data-s]'); if (!b) return;
     const k = b.dataset.s;
     if (k === 'build') {
@@ -2099,12 +2692,24 @@ function renderScript(main) {
       let n; mutate(() => { n = buildTimeline(ch); }, { render: false });
       const need = ch.clips.filter(c => c.kind === 'tts' && c.status !== 'ready').length;
       toast(`${n} clips on the timeline${need ? ` · ${need} need audio` : ''}`);
-      if (need && await ask('Generate audio now?', `${need} clip${need === 1 ? '' : 's'} need speech. You can also do this later from the Studio.`, [{ label: 'Later', value: false }, { label: 'Generate', value: true, primary: true }])) await generate(ch.clips);
+      if (need && await ask('Generate audio now?', `${need} clip${need === 1 ? '' : 's'} need speech, ${etaText(estimateSecs(ch.clips.filter(pendingClip), clipKind))}. You can also do this later from the Studio.`, [{ label: 'Later', value: false }, { label: 'Generate', value: true, primary: true }])) await generate(ch.clips);
       S.tab = 'studio'; render();
     }
     if (k === 'gen') {
       if (!ch.clips.some(c => c.kind === 'tts')) { mutate(() => buildTimeline(ch), { render: false }); }
       await generate(ch.clips);
+    }
+    if (k === 'pdf') {
+      PDFImport.start(async (text, r, name) => {
+        const parts = splitBook(text);
+        let how = 'add';
+        if (parts.length > 1) how = await ask('Chapters found', `This PDF has ${parts.length} chapter headings (${esc(parts.slice(0, 3).map(x => x.title).join(', '))}${parts.length > 3 ? '…' : ''}).`, [{ label: `Split into ${parts.length} chapters`, value: 'split', primary: true }, { label: 'Add it all to this chapter', value: 'add' }, { label: 'Cancel', value: null }]);
+        if (!how) return;
+        if (how === 'split') { if (!p.title || p.title === 'Untitled audiobook') p.title = name; importBook(text); }
+        else { mutate(() => { ch.script = [ch.script.trim(), text].filter(Boolean).join('\n\n'); }); toast(`Added ${r.pages} page${r.pages === 1 ? '' : 's'} of text to this chapter.`); }
+        if (r.scanned) toast(`${r.scanned} picture page${r.scanned === 1 ? ' was' : 's were'} scanned — check the text.`);
+      });
+      return;
     }
     if (k === 'scan-cam' || k === 'scan-lib') {
       Scan.start(k === 'scan-cam', text => {
@@ -2113,6 +2718,9 @@ function renderScript(main) {
       });
       return;
     }
+    if (k === 'buildall') return buildWholeBook();
+    if (k === 'ai-speak') return AI.findSpeakers();
+    if (k === 'ai-fix') return AI.fixPronunciation(ch.script || '', (text, n) => { mutate(() => { ch.script = text; }); toast(`Changed ${n} word${n === 1 ? '' : 's'} so they\u2019re read properly.`); });
     if (k === 'speakers') {
       const found = detectSpeakers(ch.script, p.cast);
       if (!found.length) return toast('No new “Name:” speakers found.');
@@ -2136,15 +2744,19 @@ function importBook(text) {
 }
 
 /* ---------- Voices (cast) tab ---------- */
-function addCast(name) {
+function addCast(name, gender) {
   const p = S.project;
+  const g = gender === 'male' ? 'm' : gender === 'female' ? 'f' : '';
   const used = new Set(p.cast.map(c => c.voice));
-  const pickV = (VOICES.find(v => !used.has(v[0])) || VOICES[p.cast.length % VOICES.length])[0];
+  const kokoroOk = v => !g || v[0][1] === g;
+  const pickV = (VOICES.find(v => !used.has(v[0]) && kokoroOk(v)) || VOICES.find(v => !used.has(v[0])) || VOICES[p.cast.length % VOICES.length])[0];
   const c = { id: 'v_' + uid(), name, voice: pickV, speed: 1, color: COLORS[p.cast.length % COLORS.length] };
   // Apple voices: give each new character a different English voice where possible
   const usedA = new Set(p.cast.map(x => Engine.voiceFor('apple', x)));
   const rank = v => (/^en-GB/i.test(v.lang) ? 0 : 1) * 10 + ({ premium: 0, enhanced: 1 }[v.q] ?? 2);
-  const freeA = Engine.appleVoices.filter(v => /^en-/i.test(v.lang) && !usedA.has(v.id) && !/eloquence|speech\.synthesis\.|novelty/i.test(v.id)).sort((x, y) => rank(x) - rank(y))[0];
+  const okA = v => /^en-/i.test(v.lang) && v.q !== 'personal' && !usedA.has(v.id) && !/eloquence|speech\.synthesis\.|novelty/i.test(v.id);
+  const pool = Engine.appleVoices.filter(okA).sort((x, y) => rank(x) - rank(y));
+  const freeA = pool.find(v => !g || v.gender === gender) || pool[0];
   if (freeA) c.appleVoice = freeA.id;
   p.cast.push(c); return c;
 }
@@ -2153,6 +2765,18 @@ function voiceOptions(sel) {
   for (const [id, n, g] of VOICES) (groups[g] = groups[g] || []).push(`<option value="${id}" ${id === sel ? 'selected' : ''}>${n}</option>`);
   return Object.entries(groups).map(([g, o]) => `<optgroup label="${g}">${o.join('')}</optgroup>`).join('');
 }
+async function usePersonalVoice() {
+  const s = await AI.personalVoice();
+  if (s === 'authorized') {
+    await Engine.reloadApple().catch(() => {});
+    render();
+    if (Engine.appleVoices.some(v => v.q === 'personal')) return toast('Your Personal Voice is in the voice lists, at the top.');
+    return ask('No Personal Voice yet', 'Permission is on, but this iPhone has no Personal Voice yet. To make one, go to <b>Settings › Accessibility › Personal Voice</b> and tap <b>Create a Personal Voice</b>. It takes about 15 minutes of reading aloud, then the iPhone prepares it overnight while charging. Come back here afterwards and tap the button again.', [{ label: 'OK', primary: true }]);
+  }
+  if (s === 'denied') return ask('Personal Voice is turned off', 'To allow it, open <b>Settings › Accessibility › Personal Voice</b> and turn on <b>Allow Apps to Request to Use</b>, then open <b>Settings › Audiobook Studio</b> and allow Personal Voice.', [{ label: 'OK', primary: true }]);
+  ask('Not available', 'Personal Voice needs an iPhone with iOS 17 or later, in a supported language.', [{ label: 'OK', primary: true }]);
+}
+
 function renderCast(main) {
   const p = S.project;
   if (Engine.kindFor(p.engine) === 'apple' && !Engine.appleVoices.length) Engine.loadApple().then(() => { if (S.tab === 'cast') render(); }).catch(() => {});
@@ -2166,7 +2790,12 @@ function renderCast(main) {
         <div class="full btns" style="margin-top:4px"><button class="btn sm" data-x="hear">Hear sample</button>${i > 0 ? '<button class="btn sm d" data-x="del">Remove</button>' : ''}</div>
       </div>`).join('')}
       <div class="btns full"><button class="btn" data-x="add">+ Add character</button></div>
-    </div></div>`;
+    </div>
+    ${AI.onIPhone() ? `<div class="card"><h2>Your Personal Voice</h2>
+      <p class="small muted">If you've made a Personal Voice on this iPhone, it can read your book in your own voice. Audiobook Studio needs your permission to use it.</p>
+      <div class="btns full"><button class="btn ai" data-x="pv">${ICON.sparkle} ${Engine.appleVoices.some(v => v.q === 'personal') ? 'Refresh Personal Voice' : 'Use my Personal Voice'}</button></div>
+    </div>` : ''}
+  </div>`;
   main.oninput = e => {
     const it = e.target.closest('[data-c]'); if (!it || e.target.dataset.k !== 'speed') return;
     it.querySelector('.rangev').textContent = Number(e.target.value).toFixed(2) + '×';
@@ -2188,6 +2817,7 @@ function renderCast(main) {
   main.onclick = async e => {
     const b = e.target.closest('[data-x]'); if (!b) return;
     const it = e.target.closest('[data-c]'), c = it && p.cast.find(x => x.id === it.dataset.c);
+    if (b.dataset.x === 'pv') { usePersonalVoice(); return; }
     if (b.dataset.x === 'add') { const n = await promptText('Character name', ''); if (n && n.trim()) mutate(() => addCast(n.trim())); }
     if (b.dataset.x === 'del') {
       const used = p.chapters.some(ch => ch.clips.some(k => k.castId === c.id));
@@ -2207,11 +2837,107 @@ function renderCast(main) {
         const sample = `Hello, I'm ${c.name}. This is how I sound reading your book.`;
         await Engine.ensure(p.engine, (f, m) => { b.textContent = Math.round(f * 100) + '%'; });
         b.textContent = 'Speaking…';
-        const r = await Engine.synth(p.engine, sample, Engine.voiceFor(p.engine, c), c.speed);
+        const r = await Engine.synth(p.engine, sample, Engine.voiceFor(p.engine, c), c.speed, f => { b.textContent = Math.round(f * 100) + '%'; });
         await Player.playRaw([r.data], r.sr);
       } catch (err) { ask('Voice engine problem', esc(err.message || err), [{ label: 'OK', primary: true }]); }
       b.disabled = false; b.textContent = old;
     }
+  };
+}
+
+/* ---------- whole book: build every chapter's timeline, then generate everything ---------- */
+async function buildWholeBook() {
+  const p = S.project;
+  const withText = p.chapters.filter(c => (c.script || '').trim());
+  if (!withText.length) return toast('None of the chapters has any text yet.');
+  const handMoved = withText.filter(c => c.clips.some(k => k.seq == null && k.kind === 'tts') || (!c.autoFlow && c.clips.some(k => k.seq != null)));
+  if (handMoved.length && !await ask('Rebuild every chapter?', `Script clips in ${handMoved.length} chapter${handMoved.length === 1 ? '' : 's'} that you arranged by hand will go back into reading order. Music and imported audio stay where they are. Audio for unchanged lines is kept.`, [{ label: 'Cancel', value: false }, { label: 'Rebuild all', value: true, primary: true }])) return;
+  let lines = 0;
+  mutate(() => { for (const c of withText) { lines += buildTimeline(c); reflow(c); } }, { render: false });
+  const all = p.chapters.flatMap(c => c.clips);
+  const need = all.filter(c => c.kind === 'tts' && !c.cut && c.status !== 'ready').length;
+  const skipped = p.chapters.length - withText.length;
+  toast(`Built ${withText.length} chapter${withText.length === 1 ? '' : 's'} · ${lines} clips${skipped ? ` · ${skipped} empty chapter${skipped === 1 ? '' : 's'} skipped` : ''}`);
+  if (need && await ask('Generate the whole book?', `${need} clip${need === 1 ? '' : 's'} across ${withText.length} chapter${withText.length === 1 ? '' : 's'} need speech, ${etaText(estimateSecs(all.filter(pendingClip), clipKind))}. You can stop at any time and carry on later; finished clips are kept.`, [{ label: 'Later', value: false }, { label: 'Generate all', value: true, primary: true }]))
+    await generate(all, 'Generating the whole book');
+  render();
+}
+
+/* ---------- select several chapters and delete them ---------- */
+function chapterPicker() {
+  const p = S.project;
+  const picked = new Set();
+  const el = openModal(`<h2>Delete chapters</h2>
+    <p class="small muted">Tick the chapters you don't need. You can undo this in the Studio.</p>
+    <div class="chlist">${p.chapters.map((c, i) => {
+      const n = c.clips.length, len = Mixer.chapterLength(c), words = (c.script || '').trim() ? (c.script.trim().split(/\s+/).length) : 0;
+      return `<label class="chrow"><input type="checkbox" data-ci="${c.id}"><span class="grow"><b>${i + 1}. ${esc(c.title)}</b><span class="small muted">${words ? `${words.toLocaleString()} words` : 'no text'}${n ? ` · ${n} clips · ${fmtLong(len)}` : ''}</span></span></label>`;
+    }).join('')}</div>
+    <div class="btns full"><button class="btn sm" data-cm="all">Select all</button><button class="btn sm" data-cm="none">Select none</button></div>
+    <div class="btns full"><button class="btn" data-cm="cancel">Cancel</button><button class="btn d" data-cm="del" disabled>Delete</button></div>`);
+  const sync = () => {
+    el.querySelectorAll('[data-ci]').forEach(x => { x.checked = picked.has(x.dataset.ci); });
+    const d = $('[data-cm=del]', el), n = picked.size;
+    d.disabled = !n || n === p.chapters.length;
+    d.textContent = n === p.chapters.length ? 'Keep at least one' : n ? `Delete ${n} chapter${n === 1 ? '' : 's'}` : 'Delete';
+  };
+  el.onchange = e => { const x = e.target.closest('[data-ci]'); if (!x) return; if (x.checked) picked.add(x.dataset.ci); else picked.delete(x.dataset.ci); sync(); };
+  el.onclick = e => {
+    const b = e.target.closest('[data-cm]'); if (!b) return;
+    if (b.dataset.cm === 'cancel') return closeModal();
+    if (b.dataset.cm === 'all') { p.chapters.forEach(c => picked.add(c.id)); return sync(); }
+    if (b.dataset.cm === 'none') { picked.clear(); return sync(); }
+    if (b.dataset.cm === 'del' && picked.size && picked.size < p.chapters.length) {
+      const n = picked.size;
+      closeModal();
+      Player.stop();
+      mutate(() => {
+        const keep = p.chapters.filter(c => !picked.has(c.id));
+        if (picked.has(S.chapterId)) { const i = p.chapters.findIndex(c => c.id === S.chapterId); S.chapterId = (p.chapters.slice(i).find(c => !picked.has(c.id)) || keep[keep.length - 1]).id; S.sel = null; }
+        p.chapters = keep;
+      });
+      toast(`Deleted ${n} chapter${n === 1 ? '' : 's'}. Use Undo in the Studio to bring ${n === 1 ? 'it' : 'them'} back.`);
+    }
+  };
+  sync();
+}
+
+/* ---------- Apple Intelligence: chapter titles ---------- */
+async function suggestTitles(chs) {
+  const textOf = c => (c.script || '').trim() || c.clips.filter(k => k.kind === 'tts').map(k => k.text).join('\n\n');
+  chs = chs.filter(c => textOf(c));
+  if (!chs.length) return toast('Add some text to the chapter first.');
+  Progress.open(chs.length > 1 ? 'Suggesting chapter titles' : 'Suggesting a title');
+  const out = [];
+  try {
+    for (let i = 0; i < chs.length; i++) {
+      if (Progress.cancelled) throw new Error('Cancelled');
+      Progress.set(i / chs.length, `Reading \u201c${chs[i].title}\u201d\u2026`);
+      out.push([chs[i], await AI.suggest('chapterTitle', textOf(chs[i]))]);
+    }
+  } catch (e) {
+    Progress.close();
+    if (e.message !== 'Cancelled') ask('Apple Intelligence', esc(e.message || e), [{ label: 'OK', primary: true }]);
+    if (!out.length) return;
+  }
+  Progress.close();
+  if (out.length === 1) {
+    const [c, s] = out[0];
+    const t = await promptText('Rename chapter', s || c.title, { hint: 'Suggested by Apple Intelligence \u2014 change it if you like.' });
+    if (t) mutate(() => { c.title = t; });
+    return;
+  }
+  const el = openModal(`<h2>Suggested titles</h2><p class="small muted">Edit any title, untick ones to keep as they are.</p>
+    <div class="chlist">${out.map(([c, s], i) => `<div class="chrow"><input type="checkbox" data-ti="${i}" checked style="accent-color:var(--accent)"><span class="grow"><span class="small muted">${esc(c.title)}</span><input type="text" data-tt="${i}" value="${esc(s)}" style="margin-top:4px"></span></div>`).join('')}</div>
+    <div class="btns full"><button class="btn" data-ta="0">Cancel</button><button class="btn p" data-ta="1">Rename</button></div>`);
+  el.onclick = e => {
+    const b = e.target.closest('[data-ta]'); if (!b) return;
+    const picks = out.map((x, i) => [x[0], el.querySelector(`[data-tt="${i}"]`).value.trim(), el.querySelector(`[data-ti="${i}"]`).checked]);
+    closeModal();
+    if (b.dataset.ta !== '1') return;
+    let n = 0;
+    mutate(() => { for (const [c, t, on] of picks) if (on && t) { c.title = t; n++; } });
+    toast(`Renamed ${n} chapter${n === 1 ? '' : 's'}.`);
   };
 }
 
@@ -2223,6 +2949,8 @@ const Quick = (() => {
   };
   const st = Object.assign({ text: '', voice: 'bm_george', speed: 1, fmt: 'mp3', bitrate: 96, name: '', engine: 'auto', open: true, follow: true, capMode: '' }, store.get());
   if (!st.capMode) st.capMode = st.follow === false ? 'off' : 'text';
+  // older versions had a separate Kokoro-only switch; the voice list now holds both kinds
+  if (st.engine === 'web' && Engine.available().apple) { if (!st.appleVoice) st.appleVoice = st.voice; st.engine = 'auto'; }
   let result = null; // { blob, url, name, secs }
   const persist = () => store.set({ text: st.text, voice: st.voice, speed: st.speed, fmt: st.fmt, bitrate: st.bitrate, name: st.name, engine: st.engine, appleVoice: st.appleVoice, open: st.open, capMode: st.capMode });
   const QFMT = { mp3: 'MP3', m4a: 'M4A', wav: 'WAV' };
@@ -2233,11 +2961,10 @@ const Quick = (() => {
         <button class="btn sm" data-q="toggle">${st.open ? 'Hide' : 'Show'}</button></h2>
       <div class="${st.open ? '' : 'hidden'}">
         <p class="small muted" style="margin:6px 0 0">Type or paste text and turn it into one audio file. For books with chapters and several voices, use a project below.</p>
-        <div class="btns full" style="margin-top:10px"><button class="btn sm" data-q="scan-cam">${ICON.camera.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Scan page</button><button class="btn sm" data-q="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button></div>
+        <div class="btns full" style="margin-top:10px"><button class="btn sm" data-q="scan-cam">${ICON.camera.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Scan page</button><button class="btn sm" data-q="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button><button class="btn sm" data-q="pdf">${ICON.pdf.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} PDF</button>${AI.has('llm') ? `<button class="btn sm ai" data-q="aifix">${ICON.sparkle} Fix pronunciation</button>` : ''}</div>
         <textarea id="q-text" style="margin-top:10px;min-height:150px" placeholder="Type or paste text…">${esc(st.text)}</textarea>
         <div class="small muted" id="q-count" style="text-align:right">${st.text.length.toLocaleString()} characters</div>
         <div class="group">
-          ${Engine.available().apple ? `<label class="qrow"><span>Voices</span><select id="q-eng" class="gsel"><option value="apple" ${Engine.kindFor(st.engine) === 'apple' ? 'selected' : ''}>Apple (fast)</option><option value="web" ${Engine.kindFor(st.engine) !== 'apple' ? 'selected' : ''}>Kokoro (natural, slower)</option></select></label>` : ''}
           <label class="qrow"><span>Voice</span><select id="q-voice" class="gsel">${voiceOptionsFor(st.engine, st)}</select></label>
           <label class="qrow"><span>Speed</span><input type="range" id="q-speed" min="0.6" max="1.5" step="0.05" value="${st.speed}"><span class="gval" id="q-sv">${Number(st.speed).toFixed(2)}×</span></label>
           <label class="qrow"><span>File name</span><input type="text" id="q-name" class="gin" value="${esc(st.name)}" placeholder="speech"></label>
@@ -2267,8 +2994,7 @@ const Quick = (() => {
     if (!q('q-text')) return;
     q('q-text').oninput = e => { st.text = e.target.value; q('q-count').textContent = st.text.length.toLocaleString() + ' characters'; persist(); };
     q('q-voice').onchange = e => { if (Engine.kindFor(st.engine) === 'apple') st.appleVoice = e.target.value; else st.voice = e.target.value; persist(); };
-    if (q('q-eng')) q('q-eng').onchange = e => { st.engine = e.target.value; persist(); q('q-voice').innerHTML = voiceOptionsFor(st.engine, st); };
-    if (Engine.kindFor(st.engine) === 'apple' && !Engine.appleVoices.length) Engine.loadApple().then(() => { const s = q('q-voice'); if (s) s.innerHTML = voiceOptionsFor(st.engine, st); }).catch(() => {});
+    if (Engine.kindFor(st.engine) === 'apple' && !Engine.appleVoices.length) Engine.loadApple().catch(() => {}).then(() => { const s = q('q-voice'); if (s) s.innerHTML = voiceOptionsFor(st.engine, st); });
     q('q-speed').oninput = e => { st.speed = Number(e.target.value); q('q-sv').textContent = st.speed.toFixed(2) + '×'; persist(); };
     q('q-name').oninput = e => { st.name = e.target.value; persist(); };
     q('q-br').onchange = e => { st.bitrate = Number(e.target.value); persist(); };
@@ -2316,20 +3042,21 @@ const Quick = (() => {
         try {
           await Engine.ensure(st.engine, f => { b.textContent = Math.round(f * 100) + '%'; });
           b.textContent = 'Speaking…';
-          const r = await Engine.synth(st.engine, `Hello, this is ${Engine.voiceLabel(st.engine, st)}.`, Engine.voiceFor(st.engine, st), st.speed);
+          const r = await Engine.synth(st.engine, `Hello, this is ${Engine.voiceLabel(st.engine, st).replace(' (Kokoro)', '')}.`, Engine.voiceFor(st.engine, st), st.speed, f => { b.textContent = Math.round(f * 100) + '%'; });
           await Player.playRaw([r.data], r.sr);
         } catch (err) { ask('Voice engine problem', esc(err.message || err), [{ label: 'OK', primary: true }]); }
         b.disabled = false; b.textContent = old; break;
       }
       case 'make': await make(root); break;
+      case 'aifix': AI.fixPronunciation(st.text, (text, n) => { st.text = text; persist(); const ta = $('#q-text', root); if (ta) ta.value = text; toast(`Changed ${n} word${n === 1 ? '' : 's'} so they’re read properly.`); }); break;
       case 'scan-cam': case 'scan-lib':
-        Scan.start(b.dataset.q === 'scan-cam', async text => {
-          let mode = 'replace';
-          if (st.text.trim()) mode = await ask('Add scanned text', 'There\u2019s already text in Quick speech.', [{ label: 'Add to the end', value: 'add', primary: true }, { label: 'Replace it', value: 'replace' }, { label: 'Cancel', value: null }]);
-          if (!mode) return;
-          st.text = mode === 'add' ? st.text.trim() + '\n\n' + text : text; persist();
-          const ta = $('#q-text', root); if (ta) { ta.value = st.text; $('#q-count', root).textContent = st.text.length.toLocaleString() + ' characters'; ta.scrollIntoView({ block: 'center' }); }
-          toast('Text ready — tap Create audio.');
+        Scan.start(b.dataset.q === 'scan-cam', text => useText(text, root));
+        break;
+      case 'pdf':
+        PDFImport.start((text, r, name) => {
+          if (!st.name.trim()) { st.name = name; persist(); const n = $('#q-name', root); if (n) n.value = name; }
+          if (r.scanned) toast(`${r.scanned} picture page${r.scanned === 1 ? ' was' : 's were'} scanned — check the text.`);
+          Scan.review(text, null, txt => useText(txt, root));
         });
         break;
       case 'srt': if (result) await deliver([{ blob: new Blob([Captions.srt(result.segs)], { type: 'text/plain' }), name: result.name.replace(/\.[^.]+$/, '.srt') }], 'text/plain'); break;
@@ -2347,6 +3074,15 @@ const Quick = (() => {
     return true;
   }
 
+  async function useText(text, root) {
+    let mode = 'replace';
+    if (st.text.trim()) mode = await ask('Add text', 'There\u2019s already text in Quick speech.', [{ label: 'Add to the end', value: 'add', primary: true }, { label: 'Replace it', value: 'replace' }, { label: 'Cancel', value: null }]);
+    if (!mode) return;
+    st.text = mode === 'add' ? st.text.trim() + '\n\n' + text : text; persist();
+    const ta = $('#q-text', root); if (ta) { ta.value = st.text; $('#q-count', root).textContent = st.text.length.toLocaleString() + ' characters'; ta.scrollIntoView({ block: 'center' }); }
+    toast('Text ready — tap Create audio.');
+  }
+
   async function make(root) {
     const text = st.text.trim();
     if (!text) return toast('Type some text first.');
@@ -2362,13 +3098,19 @@ const Quick = (() => {
       const total = pieces.reduce((a, p) => a + p.text.length, 0);
       for (let i = 0; i < pieces.length; i++) {
         if (Progress.cancelled) throw new Error('Cancelled');
-        const el = (performance.now() - t0) / 1000, eta = done ? el / done * (total - done) : 0;
-        Progress.set(i / pieces.length, `Speaking part ${i + 1} of ${pieces.length}${eta > 5 ? ` · about ${fmtLong(eta)} left` : ''}`);
-        const r = await Engine.synth(st.engine, pieces[i].text, Engine.voiceFor(st.engine, st), st.speed);
+        const vq = Engine.voiceFor(st.engine, st), kq = Engine.kindOfVoice(st.engine, vq);
+        Progress.set(i / pieces.length, `Speaking part ${i + 1} of ${pieces.length}`);
+        const left = estimateSecs(pieces.slice(i), () => kq);
+        if (pieces.length > 1) Progress.eta(etaLine(left.secs, left.rough && !i, Math.round(i / pieces.length * 100), !i));
+        const warm = Engine.isReady(kq), ts = performance.now();
+        const r = await Engine.synth(st.engine, pieces[i].text, vq, st.speed, (f, m) => Progress.set(f, m));
+        if (warm) Speed.add(kq, pieces[i].text.length, (performance.now() - ts) / 1000);
         const [data] = await resampleChannels([r.data], r.sr, sr, 1);
         const gap = new Float32Array(Math.round(pieces[i].gap * sr));
         const [vs, ve] = Captions.speechBounds(data, sr);
-        segs.push({ text: pieces[i].text, s: frames / sr + vs, e: frames / sr + ve });
+        let times = null;
+        if (AI.exact.on) { Progress.set(null, `Timing words · part ${i + 1} of ${pieces.length}`); try { const wt = await AI.timeWords(pieces[i].text, data, sr); if (wt) times = wt.map(([a, b]) => [frames / sr + a, frames / sr + b]); } catch (e) { console.warn('word timing', e); } }
+        segs.push({ text: pieces[i].text, s: frames / sr + vs, e: frames / sr + ve, times });
         await enc.write([data]); await enc.write([gap]);
         frames += data.length + gap.length; done += pieces[i].text.length;
       }
@@ -2597,7 +3339,7 @@ const Studio = (() => {
     const segOf = c => {
       const g = c.genDur || (c.dur + (c.offset || 0)), base = c.start - (c.offset || 0);
       const tr = trackById(c.trackId), cast = castById(c.castId);
-      return { text: c.text, s: base + (c.vs || 0), e: base + (c.ve || g), who: S.project.cast.length > 1 ? cast.name : '', color: tr && tr.color };
+      return { text: c.text, s: base + (c.vs || 0), e: base + (c.ve || g), times: c.wt ? c.wt.map(([a, b]) => [base + a, base + b]) : null, who: S.project.cast.length > 1 ? cast.name : '', color: tr && tr.color };
     };
     if (S.ccMode === 'rsvp') {
       const key = 'rsvp:' + tts.map(c => c.id + c.start + c.dur).join();
@@ -2905,7 +3647,7 @@ function dataUrlBytes(u) {
   return { bytes: a, type: /png/.test(h) ? 'png' : 'jpeg' };
 }
 function bookMeta(p, extra) {
-  return Object.assign({ title: p.title, artist: p.author, album: p.title, narrator: p.narrator, genre: p.genre || 'Audiobook', year: p.year, cover: p.cover ? dataUrlBytes(p.cover) : null }, extra || {});
+  return Object.assign({ title: p.title, artist: p.author, album: p.title, narrator: p.narrator, genre: p.genre || 'Audiobook', year: p.year, description: p.description, cover: p.cover ? dataUrlBytes(p.cover) : null }, extra || {});
 }
 const FORMATS = {
   m4b: { label: 'M4B audiobook (chapters, Apple Books)', ext: 'm4b', mime: 'audio/mp4' },
@@ -2923,6 +3665,12 @@ const safeName = s => (String(s || 'audiobook').replace(/[\\/:*?"<>|]+/g, '_').t
 async function runExport() {
   const p = S.project, fmt = p.exportFormat, scope = p.exportScope, F = FORMATS[fmt];
   const chapters = scope === 'chapter' ? [chapter()] : p.chapters;
+  const unbuilt = chapters.filter(c => (c.script || '').trim() && !c.clips.some(k => k.kind === 'tts'));
+  if (unbuilt.length) {
+    const how = await ask('Some chapters aren\u2019t built yet', `${unbuilt.length} chapter${unbuilt.length === 1 ? ' has' : 's have'} text but no timeline yet (${esc(unbuilt.slice(0, 3).map(c => c.title).join(', '))}${unbuilt.length > 3 ? '…' : ''}).`, [{ label: 'Build them and continue', value: 'build', primary: true }, { label: 'Leave them out', value: 'skip' }, { label: 'Cancel', value: null }]);
+    if (!how) return;
+    if (how === 'build') mutate(() => unbuilt.forEach(c => { buildTimeline(c); reflow(c); }), { render: false });
+  }
   const missing = chapters.reduce((a, ch) => a + ch.clips.filter(c => c.kind === 'tts' && !c.cut && c.status !== 'ready' && c.status !== 'stale').length, 0);
   const stale = chapters.reduce((a, ch) => a + ch.clips.filter(c => c.status === 'stale').length, 0);
   if (missing || stale) {
@@ -2937,7 +3685,12 @@ async function runExport() {
   try {
     const total = chapters.reduce((a, ch) => a + Mixer.chapterLength(ch) + p.chapterGap, 0) || 1;
     let doneSec = 0;
-    const prog = (ch, base) => f => Progress.set((base + f * (Mixer.chapterLength(ch) + p.chapterGap)) / total, `Mixing “${ch.title}”…`);
+    const xt0 = performance.now();
+    const prog = (ch, base) => f => {
+      const frac = (base + f * (Mixer.chapterLength(ch) + p.chapterGap)) / total, el = (performance.now() - xt0) / 1000;
+      Progress.set(frac, `Mixing “${ch.title}”…`);
+      if (frac > 0.03 && el > 2) { const left = el / frac * (1 - frac); Progress.eta(etaLine(left, false, Math.round(frac * 100), false)); }
+    };
     const cancelled = () => Progress.cancelled;
     if (scope === 'each') {
       for (let i = 0; i < chapters.length; i++) {
@@ -2987,6 +3740,15 @@ async function deliver(files, mime) {
     try { await cap.Share.share({ title: (S.project && S.project.title) || files[0].name, files: uris }); } catch (e) { if (!/cancel/i.test(e.message || '')) throw e; }
     return;
   }
+  if (window.desktop && window.desktop.saveFiles) {
+    Progress.set(1, 'Saving…');
+    const saved = await window.desktop.saveFiles(await Promise.all(files.map(async f => ({ name: f.name, data: await f.blob.arrayBuffer() }))));
+    Progress.close();
+    if (!saved.length) return;
+    const el = openModal(`<h2>Saved</h2><p class="muted small">${saved.length} file${saved.length === 1 ? '' : 's'} · ${mb} MB</p>${saved.map(p => `<p class="small" style="word-break:break-all">${esc(p)}</p>`).join('')}<div class="btns full"><button class="btn" data-sf="1">Show in folder</button><button class="btn p" data-sf="0">Done</button></div>`);
+    el.onclick = e => { const b = e.target.closest('[data-sf]'); if (!b) return; if (b.dataset.sf === '1') window.desktop.showFile(saved[0]); closeModal(); };
+    return;
+  }
   // plain browser
   openModal(`<h2>Export ready</h2><p class="muted small">${files.length} file${files.length === 1 ? '' : 's'} · ${mb} MB</p>${files.map((f, i) => `<p><a href="${URL.createObjectURL(f.blob)}" download="${esc(f.name)}">${esc(f.name)}</a></p>`).join('')}<div class="btns full"><button class="btn p" onclick="closeModal()">Done</button></div>`);
   try { const a = $('#modal a[download]'); if (files.length === 1 && a) a.click(); } catch {}
@@ -2996,6 +3758,7 @@ function renderExport(main) {
   const p = S.project;
   const len = p.chapters.reduce((a, c) => a + Mixer.chapterLength(c), 0);
   main.innerHTML = `<div class="wrap">
+    ${progressCardHtml(p)}
     <div class="card"><h2>Book details</h2>
       <div style="display:flex;gap:12px;align-items:flex-start">
         <label style="flex:none;cursor:pointer"><div class="cover-sm" style="width:88px;height:88px;${p.cover ? `background-image:url(${p.cover})` : ''}">${p.cover ? '' : '<span class="small">Add<br>cover</span>'}</div><input type="file" accept="image/*" id="cov" hidden></label>
@@ -3003,7 +3766,12 @@ function renderExport(main) {
         <label class="f">Author</label><input type="text" data-m="author" value="${esc(p.author)}"></div>
       </div>
       <div class="row2"><div><label class="f">Narrator</label><input type="text" data-m="narrator" value="${esc(p.narrator)}"></div><div><label class="f">Year</label><input type="text" inputmode="numeric" data-m="year" value="${esc(p.year)}"></div></div>
-      ${p.cover ? '<div class="btns"><button class="btn sm d" data-e="nocover">Remove cover</button></div>' : ''}
+      <label class="f">Description</label><textarea data-m="description" style="min-height:70px" placeholder="A short description, saved inside M4B and MP3 files">${esc(p.description || '')}</textarea>
+      <div class="btns">
+        ${AI.has('llm') ? `<button class="btn sm ai" data-e="aidesc">${ICON.sparkle} Write description</button>` : ''}
+        ${AI.has('images') ? `<button class="btn sm ai" data-e="aicover">${ICON.sparkle} Create cover</button>` : ''}
+        ${p.cover ? '<button class="btn sm d" data-e="nocover">Remove cover</button>' : ''}
+      </div>
     </div>
     <div class="card"><h2>Export</h2>
       <label class="f" style="margin-top:0">Format</label>
@@ -3043,10 +3811,39 @@ function renderExport(main) {
     }
   };
   main.onclick = e => {
+    if (e.target.closest('[data-book=rest]')) return convertRemaining();
     const b = e.target.closest('[data-e]'); if (!b) return;
     if (b.dataset.e === 'go') runExport();
     if (b.dataset.e === 'nocover') mutate(() => { p.cover = null; });
+    if (b.dataset.e === 'aidesc') aiDescription(p);
+    if (b.dataset.e === 'aicover') aiCover(p);
   };
+}
+async function aiDescription(p) {
+  const text = p.chapters.map(c => (c.script || '').trim() || c.clips.filter(k => k.kind === 'tts').map(k => k.text).join(' ')).join('\n\n').trim();
+  if (!text) return toast('Add some text to the book first.');
+  Progress.open('Writing a description', false);
+  try {
+    const d = await AI.suggest('description', text);
+    Progress.close();
+    const t = await promptText('Book description', d, { multi: true, ok: 'Use', hint: 'Written by Apple Intelligence \u2014 edit it as you like.' });
+    if (t != null) mutate(() => { p.description = t.trim(); });
+  } catch (e) { Progress.close(); ask('Apple Intelligence', esc(e.message || e), [{ label: 'OK', primary: true }]); }
+}
+async function aiCover(p) {
+  const about = (p.description || '').trim() || p.chapters.map(c => c.script || '').join(' ').slice(0, 300);
+  const prompt = `A book cover illustration for an audiobook called "${p.title}". ${about}`.replace(/\s+/g, ' ');
+  Progress.open('Creating a cover with Image Playground', false);
+  try {
+    const url = await AI.cover(prompt);
+    const img = new Image(); img.src = url; await img.decode();
+    const s = Math.min(1, 1000 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    Progress.close();
+    mutate(() => { p.cover = cv.toDataURL('image/jpeg', 0.88); });
+    toast('Cover created. Tap Create cover again for a different one.');
+  } catch (e) { Progress.close(); ask('Image Playground', esc(e.message || e), [{ label: 'OK', primary: true }]); }
 }
 
 /* ===== Setup tab ===== */
@@ -3056,14 +3853,16 @@ function renderSetup(main) {
     <div class="card"><h2>Appearance</h2>${Theme.seg()}<p class="small muted">Automatic follows your iPhone's Light/Dark setting.</p></div>
     <div class="card"><h2>Voice engine</h2>
       <select data-m="engine">
-        <option value="auto" ${p.engine === 'auto' ? 'selected' : ''}>Automatic (${av.apple ? 'Apple voices' : av.native ? 'on-device' : 'in-app web'})</option>
-        <option value="apple" ${p.engine === 'apple' ? 'selected' : ''} ${av.apple ? '' : 'disabled'}>Apple voices — fast${av.apple ? '' : ' (iPhone app only)'}</option>
+        <option value="auto" ${p.engine === 'auto' ? 'selected' : ''}>Automatic (${av.apple ? SYS_VOICES + ' + Kokoro voices' : av.native ? 'on-device' : 'in-app web'})</option>
+        <option value="apple" ${p.engine === 'apple' ? 'selected' : ''} ${av.apple ? '' : 'disabled'}>${SYS_VOICES} + Kokoro voices${av.apple ? '' : ' (iPhone and Windows apps only)'}</option>
         <option value="native" ${p.engine === 'native' ? 'selected' : ''} ${av.native ? '' : 'disabled'}>On-device native${av.native ? '' : ' — iPhone app only'}</option>
-        <option value="web" ${p.engine === 'web' ? 'selected' : ''}>Kokoro in-app — more natural, slower (downloads ~90 MB once)</option>
+        <option value="web" ${p.engine === 'web' ? 'selected' : ''}>Kokoro voices only — natural, slower (downloads ~90 MB once)</option>
         <option value="mock" ${p.engine === 'mock' ? 'selected' : ''}>Test tones (no voice, for trying the editor)</option>
       </select>
       <p class="small muted">Changing engine doesn't change existing audio. Regenerate clips to hear the difference.</p>
     </div>
+    ${AI.has('speech') ? `<div class="card"><h2>Exact word timing</h2>
+      <label class="chrow" style="border:0;padding:0"><input type="checkbox" id="exact" ${AI.exact.on ? 'checked' : ''} style="accent-color:var(--accent)"><span class="grow"><b>Time every word exactly</b><span class="small muted">After making each clip, the iPhone listens to it so the highlighted words and speed reader are exactly in time. Generating takes a little longer. Clips made before keep estimated timing until regenerated.</span></span></label></div>` : ''}
     <div class="card"><h2>Script timing</h2>
       <div class="row2">
         <div><label class="f" style="margin-top:0">Pause between paragraphs</label><select data-m="paraGap">${[0.3, 0.5, 0.7, 1, 1.5, 2].map(g => `<option value="${g}" ${p.paraGap === g ? 'selected' : ''}>${g} s</option>`).join('')}</select></div>
@@ -3077,6 +3876,7 @@ function renderSetup(main) {
       <p class="small muted">Backups hold scripts, voices and timeline layout, not audio — regenerate after restoring.</p>
     </div></div>`;
   main.onchange = async e => {
+    if (e.target.id === 'exact') { AI.exact.set(e.target.checked); toast(e.target.checked ? 'Exact word timing is on for new clips.' : 'Exact word timing is off.'); return; }
     const k = e.target.dataset.m;
     if (k === 'engine') {
       let n = 0;
@@ -3110,6 +3910,7 @@ function renderSetup(main) {
 window.addEventListener('pointerdown', () => { try { Player.ensure(); } catch {} }, { once: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 if (Engine.available().apple) Engine.loadApple().then(() => { if (S.view === 'home') render(); }).catch(() => {});
+AI.load().then(st => { if (st.llm || st.vision || st.speech || st.images) render(); });
 render();
 
 </script>
