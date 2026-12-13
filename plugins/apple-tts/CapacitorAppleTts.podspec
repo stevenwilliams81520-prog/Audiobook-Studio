@@ -13,5 +13,8 @@ Pod::Spec.new do |s|
   s.source_files = 'ios/Sources/**/*.{swift,h,m,c,cc,mm,cpp}'
   s.ios.deployment_target = '14.0'
   s.dependency 'Capacitor'
-  s.swift_version = '5.1'
+  s.swift_version = '5.9'
+  # Apple Intelligence and Image Playground only exist on newer iOS: link them optionally so older iPhones still run the app
+  s.weak_frameworks = 'FoundationModels', 'ImagePlayground'
+  s.frameworks = 'Vision', 'Speech', 'AVFoundation'
 end

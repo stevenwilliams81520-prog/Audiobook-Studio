@@ -1,11 +1,22 @@
 {
   "name": "capacitor-apple-tts",
-  "version": "0.1.0",
-  "description": "Apple (AVSpeechSynthesizer) speech rendered to PCM audio, for Audiobook Studio",
+  "version": "0.2.0",
+  "description": "Apple voices and Apple on-device AI (Live Text, Apple Intelligence, speech timing, Image Playground) for Audiobook Studio",
   "main": "index.js",
   "license": "MIT",
   "author": "Steven Williams",
-  "files": ["ios/", "Package.swift", "CapacitorAppleTts.podspec", "index.js"],
-  "peerDependencies": { "@capacitor/core": ">=7.0.0" },
-  "capacitor": { "ios": { "src": "ios" } }
+  "files": [
+    "ios/",
+    "Package.swift",
+    "CapacitorAppleTts.podspec",
+    "index.js"
+  ],
+  "peerDependencies": {
+    "@capacitor/core": ">=7.0.0"
+  },
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  }
 }

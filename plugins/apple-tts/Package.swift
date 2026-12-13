@@ -17,7 +17,10 @@ let package = Package(
                 .product(name: "Capacitor", package: "capacitor-swift-pm"),
                 .product(name: "Cordova", package: "capacitor-swift-pm")
             ],
-            path: "ios/Sources/AppleTTSPlugin"
+            path: "ios/Sources/AppleTTSPlugin",
+            linkerSettings: [
+                .unsafeFlags(["-weak_framework", "FoundationModels", "-weak_framework", "ImagePlayground"])
+            ]
         )
     ]
 )
