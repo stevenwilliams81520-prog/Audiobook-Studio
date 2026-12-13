@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Bundle src/ into a single HTML file: www/index.html (the Capacitor web app)."""
-import pathlib
+"""Bundle src/ into www/ (the app Capacitor loads on iPhone) and copy it into desktop/app (the Windows app)."""
+import pathlib, shutil
 root = pathlib.Path(__file__).parent
 css = (root / 'src/app.css').read_text()
 lame = (root / 'vendor/lame.min.js').read_text()
-js = '\n'.join((root / 'src' / f).read_text() for f in ['mp4.js', 'audio.js', 'engine.js', 'captions.js', 'ocr.js', 'app.js', 'quick.js', 'studio.js'])
+js = '\n'.join((root / 'src' / f).read_text() for f in ['mp4.js', 'audio.js', 'engine.js', 'captions.js', 'ai.js', 'ocr.js', 'pdfimport.js', 'app.js', 'quick.js', 'studio.js'])
 theme_js = """<script>try{var p=localStorage.getItem('abs_theme')||'auto';if(p==='dark'||(p==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}</script>"""
 html = f'''<!DOCTYPE html>
 <html lang="en">
@@ -14,6 +14,8 @@ html = f'''<!DOCTYPE html>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" id="theme-color" content="#f2f2f7">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 {theme_js}
 <title>Audiobook Studio</title>
 <style>
@@ -33,8 +35,19 @@ html = f'''<!DOCTYPE html>
 </body>
 </html>
 '''
-for p in ['www/index.html']:
-    out = root / p
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(html)
+www = root / 'www'
+www.mkdir(exist_ok=True)
+(www / 'index.html').write_text(html)
+shutil.copy(root / 'resources/icon-512.png', www / 'icon.png')
+shutil.copy(root / 'resources/apple-touch-icon.png', www / 'apple-touch-icon.png')
+shutil.copytree(root / 'vendor/pdfjs', www / 'vendor/pdfjs', dirs_exist_ok=True)
+
+# Windows desktop app gets an identical copy of the web app
+desk = root / 'desktop'
+if desk.exists():
+    shutil.rmtree(desk / 'app', ignore_errors=True)
+    shutil.copytree(www, desk / 'app')
+    (desk / 'build').mkdir(exist_ok=True)
+    shutil.copy(root / 'resources/icon.ico', desk / 'build/icon.ico')
+    shutil.copy(root / 'resources/icon-512.png', desk / 'build/icon.png')
 print('built', len(html) // 1024, 'KB')

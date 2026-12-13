@@ -25,3 +25,14 @@ Home page: **Quick speech** (text → one MP3/M4A/WAV) and **Projects** (chapter
 - MP3: ID3 tags, cover art and chapter markers.
 - M4B/M4A: AAC (needs iOS 26+), chapter track, iTunes tags, cover, audiobook media type.
 - Files go to the iOS share sheet (Save to Files, AirDrop, etc.).
+
+## Windows app (`desktop/`)
+- Electron wrapper around the same app (`desktop/app` is filled by `build.py`). Fast voices = Windows' built-in voices (System.Speech via PowerShell); saving uses normal Windows Save dialogs.
+- **Automatic builds:** `.github/workflows/windows-app.yml` builds `Audiobook-Studio-Setup-x.y.z.exe` on GitHub whenever the app changes and posts it on the repo's **Releases** page (also under the run's Artifacts).
+- Local build on Windows: `python build.py`, then in `desktop/`: `npm install` and `npm run dist`.
+
+## Icon
+- `resources/icon.svg` is the source. `resources/ios-icon-1024.png` (no transparency) is copied into the iPhone app by `codemagic.yaml`; `resources/icon.ico` is the Windows icon.
+
+## PDFs
+- PDF.js (`vendor/pdfjs`, Apache-2.0) reads text PDFs directly; picture-only (scanned) pages are read with the page scanner.

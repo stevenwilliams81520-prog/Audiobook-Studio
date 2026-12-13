@@ -30,6 +30,14 @@ workflows:
         script: npx cap sync ios
       - name: Keep minimum iOS version at 15.0 after sync
         script: *raise_ios
+      - name: App icon
+        script: |
+          ICONSET=ios/App/App/Assets.xcassets/AppIcon.appiconset
+          mkdir -p "$ICONSET"
+          rm -f "$ICONSET"/*.png
+          cp resources/ios-icon-1024.png "$ICONSET/AppIcon-512@2x.png"
+          printf '%s' '{"images":[{"filename":"AppIcon-512@2x.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$ICONSET/Contents.json"
+          ls -la "$ICONSET"
       - name: Declare no non-exempt encryption (skips the export compliance question)
         script: |
           plutil -replace ITSAppUsesNonExemptEncryption -bool NO ios/App/App/Info.plist
@@ -37,6 +45,7 @@ workflows:
         script: |
           plutil -replace NSCameraUsageDescription -string "Audiobook Studio uses the camera to scan book pages into text." ios/App/App/Info.plist
           plutil -replace NSPhotoLibraryUsageDescription -string "Audiobook Studio reads photos of pages you choose to turn them into text." ios/App/App/Info.plist
+          plutil -replace NSSpeechRecognitionUsageDescription -string "Audiobook Studio listens to the speech it creates to time each word exactly for the captions and speed reader." ios/App/App/Info.plist
       - name: Set up signing
         script: xcode-project use-profiles
       - name: Set build number (one higher than the latest on TestFlight)
