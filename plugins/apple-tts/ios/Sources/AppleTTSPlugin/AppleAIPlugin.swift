@@ -58,7 +58,7 @@ public class AppleAIPlugin: CAPPlugin, CAPBridgedPlugin {
         #endif
         let speech = SFSpeechRecognizer(locale: Locale(identifier: "en-GB"))?.supportsOnDeviceRecognition ?? false
         let llmNow = llm, reasonNow = reason
-        DispatchQueue.main.async {
+        Task { @MainActor in
             var images = false
             #if canImport(ImagePlayground)
             if #available(iOS 18.4, *) { images = ImagePlaygroundViewController.isAvailable }
@@ -130,7 +130,8 @@ public class AppleAIPlugin: CAPPlugin, CAPBridgedPlugin {
                     """)
                     let known = names.isEmpty ? "none yet" : names.joined(separator: ", ")
                     let r = try await session.respond(to: "Characters known so far: \(known)\n\nPassage:\n\(passage)", generating: QuoteSpeakers.self)
-                    call.resolve(["quotes": r.content.quotes.map { ["id": $0.id, "speaker": $0.speaker] }])
+                    let quotes: [[String: Any]] = r.content.quotes.map { q in ["id": q.id, "speaker": q.speaker] }
+                    call.resolve(["quotes": quotes])
                 } catch {
                     call.reject(Self.describe(error))
                 }
@@ -150,7 +151,8 @@ public class AppleAIPlugin: CAPPlugin, CAPBridgedPlugin {
                 do {
                     let session = LanguageModelSession(instructions: "You help cast voices for an audiobook. For each character name, say whether the character is male or female, using the passage. Answer unknown if the passage does not make it clear.")
                     let r = try await session.respond(to: "Characters: \(names.joined(separator: ", "))\n\nPassage:\n\(passage)", generating: CharacterList.self)
-                    call.resolve(["characters": r.content.characters.map { ["name": $0.name, "gender": $0.gender] }])
+                    let list: [[String: Any]] = r.content.characters.map { c in ["name": c.name, "gender": c.gender] }
+                    call.resolve(["characters": list])
                 } catch {
                     call.reject(Self.describe(error))
                 }
@@ -175,7 +177,8 @@ public class AppleAIPlugin: CAPPlugin, CAPBridgedPlugin {
                     Do not change anything else. If nothing needs fixing, return an empty list.
                     """)
                     let r = try await session.respond(to: text, generating: FixList.self)
-                    call.resolve(["fixes": r.content.fixes.map { ["original": $0.original, "spoken": $0.spoken] }])
+                    let list: [[String: Any]] = r.content.fixes.map { f in ["original": f.original, "spoken": f.spoken] }
+                    call.resolve(["fixes": list])
                 } catch {
                     call.reject(Self.describe(error))
                 }
@@ -268,7 +271,7 @@ public class AppleAIPlugin: CAPPlugin, CAPBridgedPlugin {
                     if finished { return }
                     if let r = result, r.isFinal {
                         finished = true
-                        let words = r.bestTranscription.segments.map { ["word": $0.substring, "start": $0.timestamp, "dur": $0.duration] as [String: Any] }
+                        let words: [[String: Any]] = r.bestTranscription.segments.map { s in ["word": s.substring, "start": s.timestamp, "dur": s.duration] }
                         call.resolve(["words": words])
                     } else if let e = error {
                         finished = true
@@ -292,7 +295,7 @@ public class AppleAIPlugin: CAPPlugin, CAPBridgedPlugin {
         let prompt = call.getString("prompt") ?? ""
         #if canImport(ImagePlayground)
         if #available(iOS 18.4, *) {
-            Task {
+            Task { @MainActor in
                 do {
                     let creator = try await ImageCreator()
                     let styles = creator.availableStyles
