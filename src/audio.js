@@ -226,6 +226,11 @@ const Encoders = (() => {
     if (meta.artist) frames.push(textFrame('TPE1', meta.artist));
     if (meta.narrator) frames.push(textFrame('TCOM', meta.narrator));
     frames.push(textFrame('TCON', meta.genre || 'Audiobook'));
+    if (meta.description) {
+      // COMM: text encoding (UTF-16), language, empty short description, then the text
+      const body = textFrame('COMM', meta.description).subarray(10);
+      frames.push(frame('COMM', catU8([new Uint8Array([1]), te.encode('eng'), new Uint8Array([0xff, 0xfe, 0, 0]), body.subarray(1)])));
+    }
     if (meta.cover && meta.cover.bytes) {
       const mime = te.encode(meta.cover.type === 'png' ? 'image/png' : 'image/jpeg');
       frames.push(frame('APIC', catU8([new Uint8Array([0]), mime, new Uint8Array([0, 3, 0]), meta.cover.bytes])));

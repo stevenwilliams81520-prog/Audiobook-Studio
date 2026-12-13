@@ -23,6 +23,8 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
+  sparkle: '<svg width="16" height="16" style="vertical-align:-3px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/><path d="M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z"/></svg>',
+  pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8.5 17v-4h1.3a1.3 1.3 0 0 1 0 2.6H8.5M13 13v4h1a2 2 0 0 0 0-4z"/></svg>',
   photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
   cut: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg>',
 };
@@ -36,7 +38,7 @@ const S = {
 const chapter = () => S.project && (S.project.chapters.find(c => c.id === S.chapterId) || S.project.chapters[0]);
 const castById = id => S.project.cast.find(c => c.id === id) || S.project.cast[0];
 const trackById = id => chapter().tracks.find(t => t.id === id);
-const genKey = cast => { const e = S.project ? S.project.engine : 'auto'; return `${Engine.kindFor(e)}|${Engine.voiceFor(e, cast)}|${cast.speed}`; };
+const genKey = cast => { const e = S.project ? S.project.engine : 'auto', v = Engine.voiceFor(e, cast); return `${Engine.kindOfVoice(e, v)}|${v}|${cast.speed}`; };
 // mark ready clips whose voice settings no longer match as needing regeneration; returns how many
 function markStale(castId) {
   let n = 0;
@@ -105,6 +107,7 @@ const Progress = {
     const el = openModal(`<h2>${esc(title)}</h2><div class="bar"><i id="pgb"></i></div><div id="pgt" class="small muted">Starting…</div><div id="pgx"></div>${cancellable ? '<div class="btns full"><button class="btn" id="pgc">Cancel</button></div>' : ''}`);
     const c = $('#pgc', el); if (c) c.onclick = () => { this.cancelled = true; c.disabled = true; c.textContent = 'Cancelling…'; };
   },
+  eta(text) { const x = $('#pgx'); if (x) { x.className = 'small eta'; x.textContent = text || ''; } },
   set(frac, text) { const b = $('#pgb'), t = $('#pgt'); if (b && frac != null) b.style.width = clamp(frac, 0, 1) * 100 + '%'; if (t && text) t.textContent = text; },
   close() { closeModal(); }
 };
@@ -224,33 +227,119 @@ function splitBook(text) {
   return out.map(c => ({ title: c.title, script: c.lines.join('\n').trim() })).filter(c => c.script || out.length === 1);
 }
 
+/* ---------- time estimates: learn how fast each kind of voice is on this device ---------- */
+const Speed = {
+  defaults: { apple: 60, native: 20, web: window.desktop ? 14 : 7, mock: 400 },
+  get(kind) { try { const v = +localStorage.getItem('abs_cps_' + kind); if (v > 0) return v; } catch {} return this.defaults[kind] || 10; },
+  known(kind) { try { return +localStorage.getItem('abs_cps_' + kind) > 0; } catch { return false; } },
+  add(kind, chars, secs) {
+    if (!(secs > 0.05) || chars < 5) return;
+    const r = chars / secs, old = this.known(kind) ? this.get(kind) : r;
+    try { localStorage.setItem('abs_cps_' + kind, String(old * 0.7 + r * 0.3)); } catch {}
+  }
+};
+const clipKind = c => { const p = S.project, cast = castById(c.castId); return Engine.kindOfVoice(p.engine, Engine.voiceFor(p.engine, cast)); };
+// seconds to speak these clips, from what this device has managed before (plus Kokoro's one-off download)
+function estimateSecs(clips, kindOf) {
+  let s = 0; const kinds = new Set();
+  clips.forEach((c, j) => { const k = kindOf(c, j); kinds.add(k); s += c.text.length / Speed.get(k) + 0.25; });
+  if (kinds.has('web') && !Engine.isReady('web')) s += window.desktop ? 25 : 60;
+  return { secs: s, rough: [...kinds].some(k => !Speed.known(k)) };
+}
+function fmtEta(secs) {
+  secs = Math.max(0, Math.round(secs));
+  if (secs < 45) return 'under a minute';
+  const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
+  if (h) return `${h} hour${h === 1 ? '' : 's'}${m ? ` ${m} min` : ''}`;
+  return `${Math.max(1, m)} minute${m === 1 ? '' : 's'}`;
+}
+const clockAt = secs => new Date(Date.now() + secs * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const aboutEta = (secs, rough) => secs < 45 ? 'under a minute' : `${rough ? 'roughly' : 'about'} ${fmtEta(secs)}`;
+function etaText(est) { return `${aboutEta(est.secs, est.rough)}${est.secs > 90 ? ` (done around ${clockAt(est.secs)})` : ''}`; }
+function etaLine(secs, rough, pct, first) { return `${first ? 'Estimated: ' : ''}${aboutEta(secs, rough)} left${secs > 90 ? ` · done around ${clockAt(secs)}` : ''} · ${pct}% done`; }
+
+/* ---------- where the book is up to ---------- */
+const pendingClip = c => c.kind === 'tts' && !c.cut && c.status !== 'ready';
+function chapterState(c) {
+  const tts = c.clips.filter(k => k.kind === 'tts' && !k.cut);
+  if (!tts.length) return (c.script || '').trim() ? 'unbuilt' : 'empty';
+  return tts.some(k => k.status !== 'ready') ? 'partial' : 'done';
+}
+function bookStatus(p) {
+  const st = p.chapters.map(chapterState);
+  const count = s => st.filter(x => x === s).length;
+  return { done: count('done'), partial: count('partial'), unbuilt: count('unbuilt'), empty: count('empty'), total: p.chapters.length,
+    remaining: p.chapters.filter((c, i) => st[i] === 'partial' || st[i] === 'unbuilt') };
+}
+function remainingEstimate(p) {
+  // unbuilt chapters: estimate from their text, spoken by the narrator's voice
+  const narr = p.cast[0], nk = Engine.kindOfVoice(p.engine, Engine.voiceFor(p.engine, narr));
+  const pseudo = [];
+  for (const c of p.chapters) {
+    const s = chapterState(c);
+    if (s === 'partial') pseudo.push(...c.clips.filter(pendingClip).map(k => ({ text: k.text, k: clipKind(k) })));
+    if (s === 'unbuilt') pseudo.push(...c.script.split(/\n\s*\n+/).filter(x => x.trim()).map(x => ({ text: x, k: nk })));
+  }
+  return { est: estimateSecs(pseudo, x => x.k), clips: pseudo.length };
+}
+function progressCardHtml(p) {
+  if (p.chapters.length < 2) return '';
+  const b = bookStatus(p);
+  if (!b.done && !b.partial) return '';
+  if (!b.remaining.length) return `<div class="card bookprog"><h2>Book progress</h2><div class="pbar"><i style="width:100%"></i></div><p class="small muted">All ${b.done} chapter${b.done === 1 ? '' : 's'} with text ${b.done === 1 ? 'is' : 'are'} converted.</p></div>`;
+  const { est } = remainingEstimate(p);
+  const pct = Math.round(b.done / Math.max(1, b.done + b.remaining.length) * 100);
+  return `<div class="card bookprog"><h2>Book progress</h2>
+    <div class="pbar"><i style="width:${pct}%"></i></div>
+    <p class="small muted">${b.done} of ${b.done + b.remaining.length} chapters converted · ${b.remaining.length} to go, ${etaText(est)}</p>
+    <div class="btns full"><button class="btn p" data-book="rest">Convert remaining ${b.remaining.length} chapter${b.remaining.length === 1 ? '' : 's'}</button></div></div>`;
+}
+async function convertRemaining() {
+  const p = S.project, b = bookStatus(p);
+  if (!b.remaining.length) return toast('Every chapter with text is already converted.');
+  const { est } = remainingEstimate(p);
+  const names = b.remaining.map(c => c.title);
+  if (!await ask('Convert remaining chapters?', `${b.remaining.length} chapter${b.remaining.length === 1 ? '' : 's'} (${esc(names.slice(0, 3).join(', '))}${names.length > 3 ? '…' : ''}) will be converted, ${etaText(est)}. Chapters already done are left as they are. You can stop at any time and carry on later.`, [{ label: 'Cancel', value: false }, { label: 'Convert', value: true, primary: true }])) return;
+  const unbuilt = b.remaining.filter(c => chapterState(c) === 'unbuilt');
+  if (unbuilt.length) mutate(() => unbuilt.forEach(c => { buildTimeline(c); reflow(c); }), { render: false });
+  await generate(b.remaining.flatMap(c => c.clips), 'Converting remaining chapters');
+  render();
+}
+
 /* ---------- generation ---------- */
 async function generate(clips, title) {
   const p = S.project;
   const todo = clips.filter(c => c.kind === 'tts' && !c.cut && c.status !== 'ready');
   if (!todo.length) { toast('All speech is already generated.'); return true; }
   Progress.open(title || 'Generating speech');
-  const t0 = performance.now(); let doneChars = 0; const totalChars = todo.reduce((a, c) => a + c.text.length, 0);
+  const chOf = new Map(); p.chapters.forEach(ch => ch.clips.forEach(k => chOf.set(k.id, ch.title)));
+  const multi = new Set(todo.map(c => chOf.get(c.id))).size > 1;
+  const t0 = performance.now();
+  const kinds = todo.map(clipKind);
   try {
     await Engine.ensure(p.engine, (f, msg) => Progress.set(f, msg));
     for (let i = 0; i < todo.length; i++) {
       if (Progress.cancelled) throw new Error('Cancelled');
       const c = todo[i], cast = castById(c.castId);
-      const el = (performance.now() - t0) / 1000;
-      const eta = doneChars ? el / doneChars * (totalChars - doneChars) : 0;
-      Progress.set(i / todo.length, `Clip ${i + 1} of ${todo.length} · ${cast.name} (${Engine.voiceLabel(p.engine, cast)})${eta > 5 ? ` · about ${fmtLong(eta)} left` : ''}`);
+      const chT = todo.length && multi ? ` · ${chOf.get(c.id) || ''}` : '';
+      Progress.set(i / todo.length, `Clip ${i + 1} of ${todo.length}${chT} · ${cast.name} (${Engine.voiceLabel(p.engine, cast)})`);
+      const left = estimateSecs(todo.slice(i), (_, j) => kinds[i + j]);
+      Progress.eta(etaLine(left.secs, left.rough && !i, Math.round(i / todo.length * 100), !i));
       try {
-        const r = await Engine.synth(p.engine, c.text, Engine.voiceFor(p.engine, cast), cast.speed);
+        const k = kinds[i], warm = Engine.isReady(k), ts = performance.now();
+        const r = await Engine.synth(p.engine, c.text, Engine.voiceFor(p.engine, cast), cast.speed, (f, m) => Progress.set(f, m));
+        if (warm) Speed.add(k, c.text.length, (performance.now() - ts) / 1000);
         const ch = await resampleChannels([r.data], r.sr, p.sampleRate, 1);
         const id = await AudioLib.save(ch, p.sampleRate);
         const [vs, ve] = Captions.speechBounds(ch[0], p.sampleRate);
-        Object.assign(c, { audioId: id, dur: ch[0].length / p.sampleRate, genDur: ch[0].length / p.sampleRate, vs, ve, offset: 0, status: 'ready', genKey: genKey(cast), error: null });
+        let wt = null;
+        if (AI.exact.on) { Progress.set(null, `Timing words · clip ${i + 1} of ${todo.length}`); try { wt = await AI.timeWords(c.text, ch[0], p.sampleRate); } catch (e) { console.warn('word timing', e); } }
+        Object.assign(c, { audioId: id, dur: ch[0].length / p.sampleRate, genDur: ch[0].length / p.sampleRate, vs, ve, wt, offset: 0, status: 'ready', genKey: genKey(cast), error: null });
       } catch (e) {
         if (Progress.cancelled) throw e;
         c.status = 'error'; c.error = e.message || String(e);
         console.error(e);
       }
-      doneChars += c.text.length;
       for (const chp of p.chapters) reflow(chp);
       save();
       if (S.tab === 'studio') Studio.renderTimeline();
@@ -298,7 +387,7 @@ async function renderHome(app) {
         const n = p.chapters.reduce((a, c) => a + c.clips.length, 0);
         return `<div class="item" data-open="${p.id}">
           <div class="cover-sm" style="${p.cover ? `background-image:url(${p.cover})` : ''}">${p.cover ? '' : esc((p.title || '?')[0].toUpperCase())}</div>
-          <div class="grow"><b>${esc(p.title)}</b><span class="small muted">${p.chapters.length} chapter${p.chapters.length === 1 ? '' : 's'} · ${n} clips · ${p.cast.length} voice${p.cast.length === 1 ? '' : 's'}</span></div>
+          <div class="grow"><b>${esc(p.title)}</b><span class="small muted">${(() => { const st = p.chapters.map(chapterState), d = st.filter(s => s === 'done').length, todo = st.filter(s => s === 'partial' || s === 'unbuilt').length; return p.chapters.length > 1 && d && todo ? `${d} of ${d + todo} chapters converted` : `${p.chapters.length} chapter${p.chapters.length === 1 ? '' : 's'} · ${n} clips`; })()} · ${p.cast.length} voice${p.cast.length === 1 ? '' : 's'}</span></div>
           <button class="btn sm" data-more="${p.id}">•••</button></div>`;
       }).join('')}</div>` : `<div class="empty" style="padding:20px"><p class="small">No projects yet. A project holds a whole book: chapters, a voice for each character, a multi-track timeline for music and effects, and audiobook export (M4B, MP3, M4A, WAV).</p></div>`}
       <div style="height:8px"></div>
@@ -379,7 +468,10 @@ async function onProjectClick(e) {
       const i = p.chapters.indexOf(ch);
       const act = await ask(ch.title, `Chapter ${i + 1} of ${p.chapters.length}`, [
         { label: 'Rename', value: 'ren' }, { label: 'Move up', value: 'up' }, { label: 'Move down', value: 'down' }, { label: 'Duplicate', value: 'dup' },
-        { label: 'Delete chapter', value: 'del', danger: true }, { label: 'Cancel', value: null }]);
+        ...(AI.has('llm') ? [{ label: 'Suggest a title (Apple Intelligence)', value: 'ai1' }, { label: 'Suggest titles for all chapters', value: 'aiall' }] : []),
+        { label: 'Delete chapter', value: 'del', danger: true }, { label: 'Select chapters to delete…', value: 'many', danger: true }, { label: 'Cancel', value: null }]);
+      if (act === 'many') return chapterPicker();
+      if (act === 'ai1' || act === 'aiall') return suggestTitles(act === 'aiall' ? p.chapters : [ch]);
       if (act === 'ren') { const t = await promptText('Rename chapter', ch.title); if (t) mutate(() => { ch.title = t; }); }
       if (act === 'up' && i > 0) mutate(() => { p.chapters.splice(i, 1); p.chapters.splice(i - 1, 0, ch); });
       if (act === 'down' && i < p.chapters.length - 1) mutate(() => { p.chapters.splice(i, 1); p.chapters.splice(i + 1, 0, ch); });
@@ -408,14 +500,18 @@ function renderScript(main) {
         <button class="btn p" data-s="build">Build timeline</button>
         <button class="btn" data-s="gen">Generate audio</button>
       </div>
+      ${p.chapters.length > 1 ? `<div class="btns full"><button class="btn" data-s="buildall">Build whole book (${p.chapters.length} chapters)</button></div>` : ''}
       <div class="btns">
         <button class="btn sm" data-s="scan-cam">${ICON.camera.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Scan page</button>
         <button class="btn sm" data-s="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button>
+        <button class="btn sm" data-s="pdf">${ICON.pdf.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} PDF</button>
         <button class="btn sm" data-s="speakers">Find characters</button>
+        ${AI.has('llm') ? `<button class="btn sm ai" data-s="ai-speak">${ICON.sparkle} Find who speaks</button><button class="btn sm ai" data-s="ai-fix">${ICON.sparkle} Fix pronunciation</button>` : ''}
         <button class="btn sm" data-s="book">Import whole book…</button>
         <label class="btn sm">Open .txt<input type="file" accept=".txt,text/plain" id="txtfile" hidden></label>
       </div>
     </div>
+    ${progressCardHtml(p)}
     <div class="card small muted">
       <b>Tips.</b> “Build timeline” turns each paragraph or speaker line into a clip on that character's track. Rebuilding after edits keeps audio for lines you didn't change. Use “Import whole book” to split text into chapters at headings like “# Title” or “Chapter 3”.
     </div></div>`;
@@ -423,6 +519,7 @@ function renderScript(main) {
   ta.oninput = () => { ch.script = ta.value; save(); const b = parseScript(ta.value, p.cast, p.paraGap, p.lineGap); $('#scr-info').textContent = `${b.length} line${b.length === 1 ? '' : 's'} · edits not on the timeline until you rebuild`; };
   $('#txtfile').onchange = async ev => { const f = ev.target.files[0]; if (!f) return; const txt = await f.text(); importBook(txt); };
   main.onclick = async e => {
+    if (e.target.closest('[data-book=rest]')) return convertRemaining();
     const b = e.target.closest('[data-s]'); if (!b) return;
     const k = b.dataset.s;
     if (k === 'build') {
@@ -434,12 +531,24 @@ function renderScript(main) {
       let n; mutate(() => { n = buildTimeline(ch); }, { render: false });
       const need = ch.clips.filter(c => c.kind === 'tts' && c.status !== 'ready').length;
       toast(`${n} clips on the timeline${need ? ` · ${need} need audio` : ''}`);
-      if (need && await ask('Generate audio now?', `${need} clip${need === 1 ? '' : 's'} need speech. You can also do this later from the Studio.`, [{ label: 'Later', value: false }, { label: 'Generate', value: true, primary: true }])) await generate(ch.clips);
+      if (need && await ask('Generate audio now?', `${need} clip${need === 1 ? '' : 's'} need speech, ${etaText(estimateSecs(ch.clips.filter(pendingClip), clipKind))}. You can also do this later from the Studio.`, [{ label: 'Later', value: false }, { label: 'Generate', value: true, primary: true }])) await generate(ch.clips);
       S.tab = 'studio'; render();
     }
     if (k === 'gen') {
       if (!ch.clips.some(c => c.kind === 'tts')) { mutate(() => buildTimeline(ch), { render: false }); }
       await generate(ch.clips);
+    }
+    if (k === 'pdf') {
+      PDFImport.start(async (text, r, name) => {
+        const parts = splitBook(text);
+        let how = 'add';
+        if (parts.length > 1) how = await ask('Chapters found', `This PDF has ${parts.length} chapter headings (${esc(parts.slice(0, 3).map(x => x.title).join(', '))}${parts.length > 3 ? '…' : ''}).`, [{ label: `Split into ${parts.length} chapters`, value: 'split', primary: true }, { label: 'Add it all to this chapter', value: 'add' }, { label: 'Cancel', value: null }]);
+        if (!how) return;
+        if (how === 'split') { if (!p.title || p.title === 'Untitled audiobook') p.title = name; importBook(text); }
+        else { mutate(() => { ch.script = [ch.script.trim(), text].filter(Boolean).join('\n\n'); }); toast(`Added ${r.pages} page${r.pages === 1 ? '' : 's'} of text to this chapter.`); }
+        if (r.scanned) toast(`${r.scanned} picture page${r.scanned === 1 ? ' was' : 's were'} scanned — check the text.`);
+      });
+      return;
     }
     if (k === 'scan-cam' || k === 'scan-lib') {
       Scan.start(k === 'scan-cam', text => {
@@ -448,6 +557,9 @@ function renderScript(main) {
       });
       return;
     }
+    if (k === 'buildall') return buildWholeBook();
+    if (k === 'ai-speak') return AI.findSpeakers();
+    if (k === 'ai-fix') return AI.fixPronunciation(ch.script || '', (text, n) => { mutate(() => { ch.script = text; }); toast(`Changed ${n} word${n === 1 ? '' : 's'} so they\u2019re read properly.`); });
     if (k === 'speakers') {
       const found = detectSpeakers(ch.script, p.cast);
       if (!found.length) return toast('No new “Name:” speakers found.');
@@ -471,15 +583,19 @@ function importBook(text) {
 }
 
 /* ---------- Voices (cast) tab ---------- */
-function addCast(name) {
+function addCast(name, gender) {
   const p = S.project;
+  const g = gender === 'male' ? 'm' : gender === 'female' ? 'f' : '';
   const used = new Set(p.cast.map(c => c.voice));
-  const pickV = (VOICES.find(v => !used.has(v[0])) || VOICES[p.cast.length % VOICES.length])[0];
+  const kokoroOk = v => !g || v[0][1] === g;
+  const pickV = (VOICES.find(v => !used.has(v[0]) && kokoroOk(v)) || VOICES.find(v => !used.has(v[0])) || VOICES[p.cast.length % VOICES.length])[0];
   const c = { id: 'v_' + uid(), name, voice: pickV, speed: 1, color: COLORS[p.cast.length % COLORS.length] };
   // Apple voices: give each new character a different English voice where possible
   const usedA = new Set(p.cast.map(x => Engine.voiceFor('apple', x)));
   const rank = v => (/^en-GB/i.test(v.lang) ? 0 : 1) * 10 + ({ premium: 0, enhanced: 1 }[v.q] ?? 2);
-  const freeA = Engine.appleVoices.filter(v => /^en-/i.test(v.lang) && !usedA.has(v.id) && !/eloquence|speech\.synthesis\.|novelty/i.test(v.id)).sort((x, y) => rank(x) - rank(y))[0];
+  const okA = v => /^en-/i.test(v.lang) && v.q !== 'personal' && !usedA.has(v.id) && !/eloquence|speech\.synthesis\.|novelty/i.test(v.id);
+  const pool = Engine.appleVoices.filter(okA).sort((x, y) => rank(x) - rank(y));
+  const freeA = pool.find(v => !g || v.gender === gender) || pool[0];
   if (freeA) c.appleVoice = freeA.id;
   p.cast.push(c); return c;
 }
@@ -488,6 +604,18 @@ function voiceOptions(sel) {
   for (const [id, n, g] of VOICES) (groups[g] = groups[g] || []).push(`<option value="${id}" ${id === sel ? 'selected' : ''}>${n}</option>`);
   return Object.entries(groups).map(([g, o]) => `<optgroup label="${g}">${o.join('')}</optgroup>`).join('');
 }
+async function usePersonalVoice() {
+  const s = await AI.personalVoice();
+  if (s === 'authorized') {
+    await Engine.reloadApple().catch(() => {});
+    render();
+    if (Engine.appleVoices.some(v => v.q === 'personal')) return toast('Your Personal Voice is in the voice lists, at the top.');
+    return ask('No Personal Voice yet', 'Permission is on, but this iPhone has no Personal Voice yet. To make one, go to <b>Settings › Accessibility › Personal Voice</b> and tap <b>Create a Personal Voice</b>. It takes about 15 minutes of reading aloud, then the iPhone prepares it overnight while charging. Come back here afterwards and tap the button again.', [{ label: 'OK', primary: true }]);
+  }
+  if (s === 'denied') return ask('Personal Voice is turned off', 'To allow it, open <b>Settings › Accessibility › Personal Voice</b> and turn on <b>Allow Apps to Request to Use</b>, then open <b>Settings › Audiobook Studio</b> and allow Personal Voice.', [{ label: 'OK', primary: true }]);
+  ask('Not available', 'Personal Voice needs an iPhone with iOS 17 or later, in a supported language.', [{ label: 'OK', primary: true }]);
+}
+
 function renderCast(main) {
   const p = S.project;
   if (Engine.kindFor(p.engine) === 'apple' && !Engine.appleVoices.length) Engine.loadApple().then(() => { if (S.tab === 'cast') render(); }).catch(() => {});
@@ -501,7 +629,12 @@ function renderCast(main) {
         <div class="full btns" style="margin-top:4px"><button class="btn sm" data-x="hear">Hear sample</button>${i > 0 ? '<button class="btn sm d" data-x="del">Remove</button>' : ''}</div>
       </div>`).join('')}
       <div class="btns full"><button class="btn" data-x="add">+ Add character</button></div>
-    </div></div>`;
+    </div>
+    ${AI.onIPhone() ? `<div class="card"><h2>Your Personal Voice</h2>
+      <p class="small muted">If you've made a Personal Voice on this iPhone, it can read your book in your own voice. Audiobook Studio needs your permission to use it.</p>
+      <div class="btns full"><button class="btn ai" data-x="pv">${ICON.sparkle} ${Engine.appleVoices.some(v => v.q === 'personal') ? 'Refresh Personal Voice' : 'Use my Personal Voice'}</button></div>
+    </div>` : ''}
+  </div>`;
   main.oninput = e => {
     const it = e.target.closest('[data-c]'); if (!it || e.target.dataset.k !== 'speed') return;
     it.querySelector('.rangev').textContent = Number(e.target.value).toFixed(2) + '×';
@@ -523,6 +656,7 @@ function renderCast(main) {
   main.onclick = async e => {
     const b = e.target.closest('[data-x]'); if (!b) return;
     const it = e.target.closest('[data-c]'), c = it && p.cast.find(x => x.id === it.dataset.c);
+    if (b.dataset.x === 'pv') { usePersonalVoice(); return; }
     if (b.dataset.x === 'add') { const n = await promptText('Character name', ''); if (n && n.trim()) mutate(() => addCast(n.trim())); }
     if (b.dataset.x === 'del') {
       const used = p.chapters.some(ch => ch.clips.some(k => k.castId === c.id));
@@ -542,10 +676,106 @@ function renderCast(main) {
         const sample = `Hello, I'm ${c.name}. This is how I sound reading your book.`;
         await Engine.ensure(p.engine, (f, m) => { b.textContent = Math.round(f * 100) + '%'; });
         b.textContent = 'Speaking…';
-        const r = await Engine.synth(p.engine, sample, Engine.voiceFor(p.engine, c), c.speed);
+        const r = await Engine.synth(p.engine, sample, Engine.voiceFor(p.engine, c), c.speed, f => { b.textContent = Math.round(f * 100) + '%'; });
         await Player.playRaw([r.data], r.sr);
       } catch (err) { ask('Voice engine problem', esc(err.message || err), [{ label: 'OK', primary: true }]); }
       b.disabled = false; b.textContent = old;
     }
+  };
+}
+
+/* ---------- whole book: build every chapter's timeline, then generate everything ---------- */
+async function buildWholeBook() {
+  const p = S.project;
+  const withText = p.chapters.filter(c => (c.script || '').trim());
+  if (!withText.length) return toast('None of the chapters has any text yet.');
+  const handMoved = withText.filter(c => c.clips.some(k => k.seq == null && k.kind === 'tts') || (!c.autoFlow && c.clips.some(k => k.seq != null)));
+  if (handMoved.length && !await ask('Rebuild every chapter?', `Script clips in ${handMoved.length} chapter${handMoved.length === 1 ? '' : 's'} that you arranged by hand will go back into reading order. Music and imported audio stay where they are. Audio for unchanged lines is kept.`, [{ label: 'Cancel', value: false }, { label: 'Rebuild all', value: true, primary: true }])) return;
+  let lines = 0;
+  mutate(() => { for (const c of withText) { lines += buildTimeline(c); reflow(c); } }, { render: false });
+  const all = p.chapters.flatMap(c => c.clips);
+  const need = all.filter(c => c.kind === 'tts' && !c.cut && c.status !== 'ready').length;
+  const skipped = p.chapters.length - withText.length;
+  toast(`Built ${withText.length} chapter${withText.length === 1 ? '' : 's'} · ${lines} clips${skipped ? ` · ${skipped} empty chapter${skipped === 1 ? '' : 's'} skipped` : ''}`);
+  if (need && await ask('Generate the whole book?', `${need} clip${need === 1 ? '' : 's'} across ${withText.length} chapter${withText.length === 1 ? '' : 's'} need speech, ${etaText(estimateSecs(all.filter(pendingClip), clipKind))}. You can stop at any time and carry on later; finished clips are kept.`, [{ label: 'Later', value: false }, { label: 'Generate all', value: true, primary: true }]))
+    await generate(all, 'Generating the whole book');
+  render();
+}
+
+/* ---------- select several chapters and delete them ---------- */
+function chapterPicker() {
+  const p = S.project;
+  const picked = new Set();
+  const el = openModal(`<h2>Delete chapters</h2>
+    <p class="small muted">Tick the chapters you don't need. You can undo this in the Studio.</p>
+    <div class="chlist">${p.chapters.map((c, i) => {
+      const n = c.clips.length, len = Mixer.chapterLength(c), words = (c.script || '').trim() ? (c.script.trim().split(/\s+/).length) : 0;
+      return `<label class="chrow"><input type="checkbox" data-ci="${c.id}"><span class="grow"><b>${i + 1}. ${esc(c.title)}</b><span class="small muted">${words ? `${words.toLocaleString()} words` : 'no text'}${n ? ` · ${n} clips · ${fmtLong(len)}` : ''}</span></span></label>`;
+    }).join('')}</div>
+    <div class="btns full"><button class="btn sm" data-cm="all">Select all</button><button class="btn sm" data-cm="none">Select none</button></div>
+    <div class="btns full"><button class="btn" data-cm="cancel">Cancel</button><button class="btn d" data-cm="del" disabled>Delete</button></div>`);
+  const sync = () => {
+    el.querySelectorAll('[data-ci]').forEach(x => { x.checked = picked.has(x.dataset.ci); });
+    const d = $('[data-cm=del]', el), n = picked.size;
+    d.disabled = !n || n === p.chapters.length;
+    d.textContent = n === p.chapters.length ? 'Keep at least one' : n ? `Delete ${n} chapter${n === 1 ? '' : 's'}` : 'Delete';
+  };
+  el.onchange = e => { const x = e.target.closest('[data-ci]'); if (!x) return; if (x.checked) picked.add(x.dataset.ci); else picked.delete(x.dataset.ci); sync(); };
+  el.onclick = e => {
+    const b = e.target.closest('[data-cm]'); if (!b) return;
+    if (b.dataset.cm === 'cancel') return closeModal();
+    if (b.dataset.cm === 'all') { p.chapters.forEach(c => picked.add(c.id)); return sync(); }
+    if (b.dataset.cm === 'none') { picked.clear(); return sync(); }
+    if (b.dataset.cm === 'del' && picked.size && picked.size < p.chapters.length) {
+      const n = picked.size;
+      closeModal();
+      Player.stop();
+      mutate(() => {
+        const keep = p.chapters.filter(c => !picked.has(c.id));
+        if (picked.has(S.chapterId)) { const i = p.chapters.findIndex(c => c.id === S.chapterId); S.chapterId = (p.chapters.slice(i).find(c => !picked.has(c.id)) || keep[keep.length - 1]).id; S.sel = null; }
+        p.chapters = keep;
+      });
+      toast(`Deleted ${n} chapter${n === 1 ? '' : 's'}. Use Undo in the Studio to bring ${n === 1 ? 'it' : 'them'} back.`);
+    }
+  };
+  sync();
+}
+
+/* ---------- Apple Intelligence: chapter titles ---------- */
+async function suggestTitles(chs) {
+  const textOf = c => (c.script || '').trim() || c.clips.filter(k => k.kind === 'tts').map(k => k.text).join('\n\n');
+  chs = chs.filter(c => textOf(c));
+  if (!chs.length) return toast('Add some text to the chapter first.');
+  Progress.open(chs.length > 1 ? 'Suggesting chapter titles' : 'Suggesting a title');
+  const out = [];
+  try {
+    for (let i = 0; i < chs.length; i++) {
+      if (Progress.cancelled) throw new Error('Cancelled');
+      Progress.set(i / chs.length, `Reading \u201c${chs[i].title}\u201d\u2026`);
+      out.push([chs[i], await AI.suggest('chapterTitle', textOf(chs[i]))]);
+    }
+  } catch (e) {
+    Progress.close();
+    if (e.message !== 'Cancelled') ask('Apple Intelligence', esc(e.message || e), [{ label: 'OK', primary: true }]);
+    if (!out.length) return;
+  }
+  Progress.close();
+  if (out.length === 1) {
+    const [c, s] = out[0];
+    const t = await promptText('Rename chapter', s || c.title, { hint: 'Suggested by Apple Intelligence \u2014 change it if you like.' });
+    if (t) mutate(() => { c.title = t; });
+    return;
+  }
+  const el = openModal(`<h2>Suggested titles</h2><p class="small muted">Edit any title, untick ones to keep as they are.</p>
+    <div class="chlist">${out.map(([c, s], i) => `<div class="chrow"><input type="checkbox" data-ti="${i}" checked style="accent-color:var(--accent)"><span class="grow"><span class="small muted">${esc(c.title)}</span><input type="text" data-tt="${i}" value="${esc(s)}" style="margin-top:4px"></span></div>`).join('')}</div>
+    <div class="btns full"><button class="btn" data-ta="0">Cancel</button><button class="btn p" data-ta="1">Rename</button></div>`);
+  el.onclick = e => {
+    const b = e.target.closest('[data-ta]'); if (!b) return;
+    const picks = out.map((x, i) => [x[0], el.querySelector(`[data-tt="${i}"]`).value.trim(), el.querySelector(`[data-ti="${i}"]`).checked]);
+    closeModal();
+    if (b.dataset.ta !== '1') return;
+    let n = 0;
+    mutate(() => { for (const [c, t, on] of picks) if (on && t) { c.title = t; n++; } });
+    toast(`Renamed ${n} chapter${n === 1 ? '' : 's'}.`);
   };
 }

@@ -90,7 +90,11 @@ const OCR = (() => {
   }
   // Read the shadow-proof version first (best on real photos); if unsure, also try the plain
   // greyscale version and keep whichever the reader is more confident about
-  async function recognizeBest(grey, onProgress) {
+  async function recognizeBest(grey, onProgress, color) {
+    // iPhone app: Apple's Live Text reader is far more accurate; fall back to the built-in scanner if it fails
+    if (typeof AI !== 'undefined' && AI.has('vision')) {
+      try { const d = await AI.readImage(color || grey, onProgress); if (d.paragraphs.length) return d; } catch (e) { console.warn('Live Text failed', e); }
+    }
     onProgress && onProgress(0, 'Loading the page scanner…');
     await worker();
     const a = await recognize(threshold(grey), f => onProgress && onProgress(f * 0.5, null), 'Reading text');
@@ -353,7 +357,7 @@ const Scan = (() => {
         if (!area) { ScanView.close(); if (existing || texts.length) review([existing, ...texts].filter(Boolean).join('\n\n'), null, onUse); return; }
         Progress.open('Reading text');
         let data;
-        try { data = await OCR.recognizeBest(area.grey, (f, m) => Progress.set(f, m)); }
+        try { data = await OCR.recognizeBest(area.grey, (f, m) => Progress.set(f, m), area.color); }
         catch (e) {
           Progress.close(); ScanView.close();
           if (e.message !== 'Cancelled') ask('Couldn’t scan', esc(e.message || e), [{ label: 'OK', primary: true }]);
@@ -382,6 +386,7 @@ const Scan = (() => {
       <textarea id="scan-txt" style="min-height:42vh">${esc(text)}</textarea>
       <div class="small muted" id="scan-n" style="text-align:right">${text.length.toLocaleString()} characters</div>
       <div class="btns full"><button class="btn" data-sc="more-cam">+ Scan another page</button><button class="btn" data-sc="more-lib">+ Photo</button></div>
+      ${typeof AI !== 'undefined' && AI.has('llm') ? `<div class="btns full"><button class="btn ai" data-sc="fix">${ICON.sparkle} Fix pronunciation</button></div>` : ''}
       <div class="btns full"><button class="btn" data-sc="cancel">Cancel</button><button class="btn p" data-sc="use" style="flex:2">Use this text</button></div>`);
     const ta = $('#scan-txt', el);
     ta.oninput = () => { $('#scan-n', el).textContent = ta.value.length.toLocaleString() + ' characters'; };
@@ -390,8 +395,9 @@ const Scan = (() => {
       const cur = ta.value.trim();
       if (b.dataset.sc === 'cancel') return closeModal();
       if (b.dataset.sc === 'use') { closeModal(); if (cur) onUse(cur); return; }
+      if (b.dataset.sc === 'fix') { AI.fixPronunciation(cur, (t, n) => { review(t, null, onUse); toast(`Changed ${n} word${n === 1 ? '' : 's'}.`); }, () => review(cur, conf, onUse)); return; }
       start(b.dataset.sc === 'more-cam', onUse, cur);
     };
   }
-  return { start };
+  return { start, review };
 })();

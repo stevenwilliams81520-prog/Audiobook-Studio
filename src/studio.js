@@ -205,7 +205,7 @@ const Studio = (() => {
     const segOf = c => {
       const g = c.genDur || (c.dur + (c.offset || 0)), base = c.start - (c.offset || 0);
       const tr = trackById(c.trackId), cast = castById(c.castId);
-      return { text: c.text, s: base + (c.vs || 0), e: base + (c.ve || g), who: S.project.cast.length > 1 ? cast.name : '', color: tr && tr.color };
+      return { text: c.text, s: base + (c.vs || 0), e: base + (c.ve || g), times: c.wt ? c.wt.map(([a, b]) => [base + a, base + b]) : null, who: S.project.cast.length > 1 ? cast.name : '', color: tr && tr.color };
     };
     if (S.ccMode === 'rsvp') {
       const key = 'rsvp:' + tts.map(c => c.id + c.start + c.dur).join();
@@ -513,7 +513,7 @@ function dataUrlBytes(u) {
   return { bytes: a, type: /png/.test(h) ? 'png' : 'jpeg' };
 }
 function bookMeta(p, extra) {
-  return Object.assign({ title: p.title, artist: p.author, album: p.title, narrator: p.narrator, genre: p.genre || 'Audiobook', year: p.year, cover: p.cover ? dataUrlBytes(p.cover) : null }, extra || {});
+  return Object.assign({ title: p.title, artist: p.author, album: p.title, narrator: p.narrator, genre: p.genre || 'Audiobook', year: p.year, description: p.description, cover: p.cover ? dataUrlBytes(p.cover) : null }, extra || {});
 }
 const FORMATS = {
   m4b: { label: 'M4B audiobook (chapters, Apple Books)', ext: 'm4b', mime: 'audio/mp4' },
@@ -531,6 +531,12 @@ const safeName = s => (String(s || 'audiobook').replace(/[\\/:*?"<>|]+/g, '_').t
 async function runExport() {
   const p = S.project, fmt = p.exportFormat, scope = p.exportScope, F = FORMATS[fmt];
   const chapters = scope === 'chapter' ? [chapter()] : p.chapters;
+  const unbuilt = chapters.filter(c => (c.script || '').trim() && !c.clips.some(k => k.kind === 'tts'));
+  if (unbuilt.length) {
+    const how = await ask('Some chapters aren\u2019t built yet', `${unbuilt.length} chapter${unbuilt.length === 1 ? ' has' : 's have'} text but no timeline yet (${esc(unbuilt.slice(0, 3).map(c => c.title).join(', '))}${unbuilt.length > 3 ? '…' : ''}).`, [{ label: 'Build them and continue', value: 'build', primary: true }, { label: 'Leave them out', value: 'skip' }, { label: 'Cancel', value: null }]);
+    if (!how) return;
+    if (how === 'build') mutate(() => unbuilt.forEach(c => { buildTimeline(c); reflow(c); }), { render: false });
+  }
   const missing = chapters.reduce((a, ch) => a + ch.clips.filter(c => c.kind === 'tts' && !c.cut && c.status !== 'ready' && c.status !== 'stale').length, 0);
   const stale = chapters.reduce((a, ch) => a + ch.clips.filter(c => c.status === 'stale').length, 0);
   if (missing || stale) {
@@ -545,7 +551,12 @@ async function runExport() {
   try {
     const total = chapters.reduce((a, ch) => a + Mixer.chapterLength(ch) + p.chapterGap, 0) || 1;
     let doneSec = 0;
-    const prog = (ch, base) => f => Progress.set((base + f * (Mixer.chapterLength(ch) + p.chapterGap)) / total, `Mixing “${ch.title}”…`);
+    const xt0 = performance.now();
+    const prog = (ch, base) => f => {
+      const frac = (base + f * (Mixer.chapterLength(ch) + p.chapterGap)) / total, el = (performance.now() - xt0) / 1000;
+      Progress.set(frac, `Mixing “${ch.title}”…`);
+      if (frac > 0.03 && el > 2) { const left = el / frac * (1 - frac); Progress.eta(etaLine(left, false, Math.round(frac * 100), false)); }
+    };
     const cancelled = () => Progress.cancelled;
     if (scope === 'each') {
       for (let i = 0; i < chapters.length; i++) {
@@ -595,6 +606,15 @@ async function deliver(files, mime) {
     try { await cap.Share.share({ title: (S.project && S.project.title) || files[0].name, files: uris }); } catch (e) { if (!/cancel/i.test(e.message || '')) throw e; }
     return;
   }
+  if (window.desktop && window.desktop.saveFiles) {
+    Progress.set(1, 'Saving…');
+    const saved = await window.desktop.saveFiles(await Promise.all(files.map(async f => ({ name: f.name, data: await f.blob.arrayBuffer() }))));
+    Progress.close();
+    if (!saved.length) return;
+    const el = openModal(`<h2>Saved</h2><p class="muted small">${saved.length} file${saved.length === 1 ? '' : 's'} · ${mb} MB</p>${saved.map(p => `<p class="small" style="word-break:break-all">${esc(p)}</p>`).join('')}<div class="btns full"><button class="btn" data-sf="1">Show in folder</button><button class="btn p" data-sf="0">Done</button></div>`);
+    el.onclick = e => { const b = e.target.closest('[data-sf]'); if (!b) return; if (b.dataset.sf === '1') window.desktop.showFile(saved[0]); closeModal(); };
+    return;
+  }
   // plain browser
   openModal(`<h2>Export ready</h2><p class="muted small">${files.length} file${files.length === 1 ? '' : 's'} · ${mb} MB</p>${files.map((f, i) => `<p><a href="${URL.createObjectURL(f.blob)}" download="${esc(f.name)}">${esc(f.name)}</a></p>`).join('')}<div class="btns full"><button class="btn p" onclick="closeModal()">Done</button></div>`);
   try { const a = $('#modal a[download]'); if (files.length === 1 && a) a.click(); } catch {}
@@ -604,6 +624,7 @@ function renderExport(main) {
   const p = S.project;
   const len = p.chapters.reduce((a, c) => a + Mixer.chapterLength(c), 0);
   main.innerHTML = `<div class="wrap">
+    ${progressCardHtml(p)}
     <div class="card"><h2>Book details</h2>
       <div style="display:flex;gap:12px;align-items:flex-start">
         <label style="flex:none;cursor:pointer"><div class="cover-sm" style="width:88px;height:88px;${p.cover ? `background-image:url(${p.cover})` : ''}">${p.cover ? '' : '<span class="small">Add<br>cover</span>'}</div><input type="file" accept="image/*" id="cov" hidden></label>
@@ -611,7 +632,12 @@ function renderExport(main) {
         <label class="f">Author</label><input type="text" data-m="author" value="${esc(p.author)}"></div>
       </div>
       <div class="row2"><div><label class="f">Narrator</label><input type="text" data-m="narrator" value="${esc(p.narrator)}"></div><div><label class="f">Year</label><input type="text" inputmode="numeric" data-m="year" value="${esc(p.year)}"></div></div>
-      ${p.cover ? '<div class="btns"><button class="btn sm d" data-e="nocover">Remove cover</button></div>' : ''}
+      <label class="f">Description</label><textarea data-m="description" style="min-height:70px" placeholder="A short description, saved inside M4B and MP3 files">${esc(p.description || '')}</textarea>
+      <div class="btns">
+        ${AI.has('llm') ? `<button class="btn sm ai" data-e="aidesc">${ICON.sparkle} Write description</button>` : ''}
+        ${AI.has('images') ? `<button class="btn sm ai" data-e="aicover">${ICON.sparkle} Create cover</button>` : ''}
+        ${p.cover ? '<button class="btn sm d" data-e="nocover">Remove cover</button>' : ''}
+      </div>
     </div>
     <div class="card"><h2>Export</h2>
       <label class="f" style="margin-top:0">Format</label>
@@ -651,10 +677,39 @@ function renderExport(main) {
     }
   };
   main.onclick = e => {
+    if (e.target.closest('[data-book=rest]')) return convertRemaining();
     const b = e.target.closest('[data-e]'); if (!b) return;
     if (b.dataset.e === 'go') runExport();
     if (b.dataset.e === 'nocover') mutate(() => { p.cover = null; });
+    if (b.dataset.e === 'aidesc') aiDescription(p);
+    if (b.dataset.e === 'aicover') aiCover(p);
   };
+}
+async function aiDescription(p) {
+  const text = p.chapters.map(c => (c.script || '').trim() || c.clips.filter(k => k.kind === 'tts').map(k => k.text).join(' ')).join('\n\n').trim();
+  if (!text) return toast('Add some text to the book first.');
+  Progress.open('Writing a description', false);
+  try {
+    const d = await AI.suggest('description', text);
+    Progress.close();
+    const t = await promptText('Book description', d, { multi: true, ok: 'Use', hint: 'Written by Apple Intelligence \u2014 edit it as you like.' });
+    if (t != null) mutate(() => { p.description = t.trim(); });
+  } catch (e) { Progress.close(); ask('Apple Intelligence', esc(e.message || e), [{ label: 'OK', primary: true }]); }
+}
+async function aiCover(p) {
+  const about = (p.description || '').trim() || p.chapters.map(c => c.script || '').join(' ').slice(0, 300);
+  const prompt = `A book cover illustration for an audiobook called "${p.title}". ${about}`.replace(/\s+/g, ' ');
+  Progress.open('Creating a cover with Image Playground', false);
+  try {
+    const url = await AI.cover(prompt);
+    const img = new Image(); img.src = url; await img.decode();
+    const s = Math.min(1, 1000 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    Progress.close();
+    mutate(() => { p.cover = cv.toDataURL('image/jpeg', 0.88); });
+    toast('Cover created. Tap Create cover again for a different one.');
+  } catch (e) { Progress.close(); ask('Image Playground', esc(e.message || e), [{ label: 'OK', primary: true }]); }
 }
 
 /* ===== Setup tab ===== */
@@ -664,14 +719,16 @@ function renderSetup(main) {
     <div class="card"><h2>Appearance</h2>${Theme.seg()}<p class="small muted">Automatic follows your iPhone's Light/Dark setting.</p></div>
     <div class="card"><h2>Voice engine</h2>
       <select data-m="engine">
-        <option value="auto" ${p.engine === 'auto' ? 'selected' : ''}>Automatic (${av.apple ? 'Apple voices' : av.native ? 'on-device' : 'in-app web'})</option>
-        <option value="apple" ${p.engine === 'apple' ? 'selected' : ''} ${av.apple ? '' : 'disabled'}>Apple voices — fast${av.apple ? '' : ' (iPhone app only)'}</option>
+        <option value="auto" ${p.engine === 'auto' ? 'selected' : ''}>Automatic (${av.apple ? SYS_VOICES + ' + Kokoro voices' : av.native ? 'on-device' : 'in-app web'})</option>
+        <option value="apple" ${p.engine === 'apple' ? 'selected' : ''} ${av.apple ? '' : 'disabled'}>${SYS_VOICES} + Kokoro voices${av.apple ? '' : ' (iPhone and Windows apps only)'}</option>
         <option value="native" ${p.engine === 'native' ? 'selected' : ''} ${av.native ? '' : 'disabled'}>On-device native${av.native ? '' : ' — iPhone app only'}</option>
-        <option value="web" ${p.engine === 'web' ? 'selected' : ''}>Kokoro in-app — more natural, slower (downloads ~90 MB once)</option>
+        <option value="web" ${p.engine === 'web' ? 'selected' : ''}>Kokoro voices only — natural, slower (downloads ~90 MB once)</option>
         <option value="mock" ${p.engine === 'mock' ? 'selected' : ''}>Test tones (no voice, for trying the editor)</option>
       </select>
       <p class="small muted">Changing engine doesn't change existing audio. Regenerate clips to hear the difference.</p>
     </div>
+    ${AI.has('speech') ? `<div class="card"><h2>Exact word timing</h2>
+      <label class="chrow" style="border:0;padding:0"><input type="checkbox" id="exact" ${AI.exact.on ? 'checked' : ''} style="accent-color:var(--accent)"><span class="grow"><b>Time every word exactly</b><span class="small muted">After making each clip, the iPhone listens to it so the highlighted words and speed reader are exactly in time. Generating takes a little longer. Clips made before keep estimated timing until regenerated.</span></span></label></div>` : ''}
     <div class="card"><h2>Script timing</h2>
       <div class="row2">
         <div><label class="f" style="margin-top:0">Pause between paragraphs</label><select data-m="paraGap">${[0.3, 0.5, 0.7, 1, 1.5, 2].map(g => `<option value="${g}" ${p.paraGap === g ? 'selected' : ''}>${g} s</option>`).join('')}</select></div>
@@ -685,6 +742,7 @@ function renderSetup(main) {
       <p class="small muted">Backups hold scripts, voices and timeline layout, not audio — regenerate after restoring.</p>
     </div></div>`;
   main.onchange = async e => {
+    if (e.target.id === 'exact') { AI.exact.set(e.target.checked); toast(e.target.checked ? 'Exact word timing is on for new clips.' : 'Exact word timing is off.'); return; }
     const k = e.target.dataset.m;
     if (k === 'engine') {
       let n = 0;
@@ -718,4 +776,5 @@ function renderSetup(main) {
 window.addEventListener('pointerdown', () => { try { Player.ensure(); } catch {} }, { once: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 if (Engine.available().apple) Engine.loadApple().then(() => { if (S.view === 'home') render(); }).catch(() => {});
+AI.load().then(st => { if (st.llm || st.vision || st.speech || st.images) render(); });
 render();

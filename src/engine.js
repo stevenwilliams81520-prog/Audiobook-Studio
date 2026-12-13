@@ -36,11 +36,15 @@ function chunkText(text, maxLen = 280) {
   return out;
 }
 
+const SYS_VOICES = window.WindowsTTS ? 'Windows' : 'Apple';
 const Engine = (() => {
-  let kind = null, impl = null, loading = null;
+  let kind = null, impl = null;
+  const loading = {}, ready = {};
+  const isKokoro = v => /^[ab][fm]_[a-z]+$/.test(String(v || ''));
   const forced = new URLSearchParams(location.search).get('engine');
   const nativePlugin = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.KokoroTTS;
-  const applePlugin = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppleTTS;
+  // the device's own voices: Apple's in the iPhone app, Windows' in the PC app (same plugin shape)
+  const applePlugin = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppleTTS) || window.WindowsTTS;
   let appleList = null;
 
   // auto = Apple voices when the iPhone app has them, else Kokoro (native, then in-app)
@@ -56,10 +60,13 @@ const Engine = (() => {
     for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v >= 32768) v -= 65536; f[i] = v / 32768; }
     return { sr: r.sampleRate, data: f };
   }
+  let appleTried = false;
   async function loadApple() {
     if (appleList) return appleList;
-    const r = await applePlugin().voices();
-    appleList = (r.voices || []).map(v => ({ id: v.id, name: v.name, lang: v.language || '', q: v.quality || 'default' }));
+    appleTried = true;
+    let r;
+    try { r = await applePlugin().voices(); } catch (e) { appleList = []; throw e; }
+    appleList = (r.voices || []).map(v => ({ id: v.id, name: v.name, lang: v.language || '', q: v.quality || 'default', gender: v.gender || 'unknown' }));
     return appleList;
   }
   const QRANK = { premium: 3, enhanced: 2, default: 1 };
@@ -71,7 +78,7 @@ const Engine = (() => {
 
   const engines = {
     apple: {
-      label: 'Apple voices',
+      get label() { return SYS_VOICES + ' voices'; },
       async load() { await loadApple(); return {}; },
       async synth(text, voice, speed) { return pcm16(await applePlugin().synthesize({ text, voice, rate: speed })); }
     },
@@ -137,29 +144,42 @@ const Engine = (() => {
     available() { return { apple: !!applePlugin(), native: !!nativePlugin(), web: true, mock: true }; },
     kindFor: pick,
     loadApple,
+    async reloadApple() { appleList = null; return loadApple(); },
     get appleVoices() { return appleList || []; },
-    // the voice id to use for a cast member / quick speech settings under a given engine
+    get appleVoicesLoaded() { return !!appleList; },
+    // the voice id to use for a cast member / quick speech settings under a given engine.
+    // With the device's voices, the list also offers Kokoro voices, so one book can mix both.
     voiceFor(pref, ent) {
       if (pick(pref) !== 'apple') return ent.voice;
-      if (ent.appleVoice && (appleList || []).some(v => v.id === ent.appleVoice)) return ent.appleVoice;
+      const a = ent.appleVoice;
+      if (a && (isKokoro(a) || (appleList || []).some(v => v.id === a))) return a;
       const b = bestApple('en-GB') || bestApple('en'); return b ? b.id : '';
     },
-    voiceLabel(pref, ent) {
-      if (pick(pref) !== 'apple') return voiceName(ent.voice);
-      const id = this.voiceFor(pref, ent), v = (appleList || []).find(x => x.id === id);
-      return v ? v.name : 'Apple voice';
-    },
-    async ensure(pref, onProgress) {
+    // which engine actually speaks a given voice
+    kindOfVoice(pref, voice) {
       const k = pick(pref);
-      if (kind === k && impl) return impl;
-      if (loading && loading.k === k) return loading.p;
+      if (k === 'apple' && isKokoro(voice)) return nativePlugin() ? 'native' : 'web';
+      return k;
+    },
+    voiceLabel(pref, ent) {
+      const id = this.voiceFor(pref, ent);
+      if (pick(pref) !== 'apple') return voiceName(id);
+      if (isKokoro(id)) return voiceName(id) + ' (Kokoro)';
+      const v = (appleList || []).find(x => x.id === id);
+      return v ? v.name : SYS_VOICES + ' voice';
+    },
+    async ensure(pref, onProgress, forceKind) {
+      const k = forceKind || pick(pref);
+      if (ready[k]) { kind = k; impl = engines[k]; return impl; }
+      if (loading[k]) return loading[k];
       const e = engines[k] || engines.web;
-      loading = { k, p: (async () => { await e.load(onProgress); kind = k; impl = e; loading = null; return e; })() };
-      try { return await loading.p; } catch (err) { loading = null; throw err; }
+      loading[k] = (async () => { await e.load(onProgress); ready[k] = true; kind = k; impl = e; delete loading[k]; return e; })();
+      try { return await loading[k]; } catch (err) { delete loading[k]; throw err; }
     },
     get kindNow() { return kind; },
+    isReady(k) { return !!ready[k]; },
     async synth(pref, text, voice, speed, onProgress) {
-      const e = await this.ensure(pref, onProgress);
+      const e = await this.ensure(pref, onProgress, this.kindOfVoice(pref, voice));
       return e.synth(text, voice, speed);
     }
   };
@@ -177,11 +197,19 @@ function langLabel(code) {
 function voiceOptionsFor(pref, ent) {
   if (Engine.kindFor(pref) !== 'apple') return voiceOptions(ent.voice);
   const sel = Engine.voiceFor(pref, ent), list = Engine.appleVoices;
-  if (!list.length) return `<option value="">Loading voices…</option>`;
-  const groups = new Map();
-  const order = l => /^en-GB/i.test(l) ? 0 : /^en-/i.test(l) ? 1 : /^cy/i.test(l) ? 2 : 3;
-  [...list].sort((a, b) => order(a.lang) - order(b.lang) || a.lang.localeCompare(b.lang) || (({ premium: 0, enhanced: 1 })[a.q] ?? 2) - (({ premium: 0, enhanced: 1 })[b.q] ?? 2) || a.name.localeCompare(b.name))
-    .filter(v => !/eloquence|speech\.synthesis\.|novelty/i.test(v.id))
-    .forEach(v => { const g = langLabel(v.lang); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(`<option value="${esc(v.id)}" ${v.id === sel ? 'selected' : ''}>${esc(v.name)}${v.q === 'premium' ? ' (Premium)' : v.q === 'enhanced' ? ' (Enhanced)' : ''}</option>`); });
-  return [...groups].map(([g, o]) => `<optgroup label="${esc(g)}">${o.join('')}</optgroup>`).join('');
+  const sys = !list.length
+    ? (Engine.appleVoicesLoaded ? `<option value="">${SYS_VOICES} default voice</option>` : `<option value="">Loading ${SYS_VOICES} voices…</option>`)
+    : (() => {
+      const groups = new Map();
+      const order = l => /^en-GB/i.test(l) ? 0 : /^en-/i.test(l) ? 1 : /^cy/i.test(l) ? 2 : 3;
+      const showQ = SYS_VOICES === 'Apple';
+      [...list].sort((a, b) => (a.q === 'personal' ? -1 : order(a.lang)) - (b.q === 'personal' ? -1 : order(b.lang)) || a.lang.localeCompare(b.lang) || (({ premium: 0, enhanced: 1 })[a.q] ?? 2) - (({ premium: 0, enhanced: 1 })[b.q] ?? 2) || a.name.localeCompare(b.name))
+        .filter(v => !/eloquence|speech\.synthesis\.|novelty/i.test(v.id))
+        .forEach(v => { const g = v.q === 'personal' ? 'Your Personal Voice' : `${SYS_VOICES} — ${langLabel(v.lang)}`; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(`<option value="${esc(v.id)}" ${v.id === sel ? 'selected' : ''}>${esc(v.name)}${showQ && v.q === 'premium' ? ' (Premium)' : showQ && v.q === 'enhanced' ? ' (Enhanced)' : ''}</option>`); });
+      return [...groups].map(([g, o]) => `<optgroup label="${esc(g)}">${o.join('')}</optgroup>`).join('');
+    })();
+  const kgroups = {};
+  for (const [id, n, g] of VOICES) (kgroups[g] = kgroups[g] || []).push(`<option value="${id}" ${id === sel ? 'selected' : ''}>${n} (Kokoro)</option>`);
+  const kok = Object.entries(kgroups).map(([g, o]) => `<optgroup label="Kokoro — ${g} · natural, slower">${o.join('')}</optgroup>`).join('');
+  return sys + kok;
 }

@@ -10,8 +10,10 @@ const Captions = (() => {
     if (a >= b) return [0, data.length / sr];
     return [Math.max(0, a / sr - 0.03), Math.min(data.length / sr, (b + 1) / sr + 0.03)];
   }
-  function words(text, s, e) {
+  function words(text, s, e, times) {
     const ws = String(text).split(/\s+/).filter(Boolean);
+    // exact timings (from Apple speech recognition) when we have them for every word
+    if (times && times.length === ws.length) return ws.map((w, i) => ({ w, s: times[i][0], e: Math.max(times[i][1], times[i][0] + 0.02) }));
     const wt = ws.map(w => w.replace(/[^\p{L}\p{N}]/gu, '').length + 2 + (/[.!?]["'’”)]*$/.test(w) ? 6 : /[,;:—-]["'’”)]*$/.test(w) ? 3 : 0));
     const tot = wt.reduce((a, b) => a + b, 0) || 1;
     let t = s; const span = Math.max(0.01, e - s);
@@ -19,7 +21,7 @@ const Captions = (() => {
   }
   // Build markup for a list of segments [{text, s, e, who?, color?}]
   function html(segs) {
-    return segs.map((g, i) => `<p class="cseg" data-g="${i}">${g.who ? `<b class="cwho" style="color:${g.color || 'var(--accent)'}">${esc(g.who)}</b> ` : ''}${words(g.text, g.s, g.e).map(x => `<span class="cw" data-s="${x.s.toFixed(3)}" data-e="${x.e.toFixed(3)}">${esc(x.w)}</span>`).join(' ')}</p>`).join('');
+    return segs.map((g, i) => `<p class="cseg" data-g="${i}">${g.who ? `<b class="cwho" style="color:${g.color || 'var(--accent)'}">${esc(g.who)}</b> ` : ''}${words(g.text, g.s, g.e, g.times).map(x => `<span class="cw" data-s="${x.s.toFixed(3)}" data-e="${x.e.toFixed(3)}">${esc(x.w)}</span>`).join(' ')}</p>`).join('');
   }
   // Highlight the word at time t inside box; keep it in view
   function highlight(box, t) {
@@ -45,7 +47,7 @@ const Captions = (() => {
     return segs.map((g, i) => `${i + 1}\n${ts(g.s)} --> ${ts(g.e)}\n${g.who ? g.who + ': ' : ''}${g.text}\n`).join('\n');
   }
   /* ---- Speed reader (one word at a time, focus letter on a fixed point) ---- */
-  function flat(segs) { return segs.flatMap(g => words(g.text, g.s, g.e).map(x => Object.assign(x, { who: g.who, color: g.color }))); }
+  function flat(segs) { return segs.flatMap(g => words(g.text, g.s, g.e, g.times).map(x => Object.assign(x, { who: g.who, color: g.color }))); }
   function focusIndex(w) {
     const lead = w.length - w.replace(/^[^\p{L}\p{N}]+/u, '').length;
     const L = w.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N}]+$/u, '').length;

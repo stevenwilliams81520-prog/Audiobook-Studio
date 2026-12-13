@@ -49,6 +49,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .btn { border-radius: var(--r-btn); padding: 11px 14px; font-weight: 600; background: var(--panel2); border: 1px solid var(--in-bd); cursor: pointer; white-space: nowrap; min-height: 44px; }
 .btn.p { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); border-radius: var(--r-pri); font-weight: 700; }
 .btn.d { color: var(--danger); }
+.btn.ai { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--in-bd)); background: color-mix(in srgb, var(--accent) 10%, var(--panel2)); }
+.btn.ai svg { margin-right: 2px; }
 .btn.sm { padding: 6px 12px; font-size: 13px; border-radius: 10px; min-height: 36px; }
 .btn:disabled { opacity: .45; }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -212,3 +214,20 @@ html.dark .seg button.on { background: var(--accent); color: var(--accent-ink); 
 .sv-bot { display: flex; gap: 8px; padding: 10px 12px 12px; }
 .sv-bot .btn { flex: 1; }
 #modal { z-index: 58; }
+
+/* wide screens (PC): keep the home header in line with the content */
+@media (min-width: 800px) { .top.home { width: 100%; max-width: 788px; margin: 0 auto; padding-left: 14px; padding-right: 14px; } }
+
+/* chapter picker */
+.chlist { max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-in); }
+.chrow { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.chrow:last-child { border-bottom: 0; }
+.chrow input { width: 22px; height: 22px; flex: none; accent-color: var(--danger); }
+.chrow .grow { display: flex; flex-direction: column; min-width: 0; }
+.chrow b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* book progress + time left */
+.pbar { height: 8px; border-radius: 99px; background: var(--lane2); overflow: hidden; margin: 4px 0 8px; }
+.pbar i { display: block; height: 100%; background: var(--accent); }
+.bookprog h2 { margin-bottom: 8px; }
+#pgx.eta { margin-top: 6px; font-weight: 600; color: var(--ink); }

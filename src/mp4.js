@@ -125,6 +125,7 @@ const MP4 = (() => {
     if (m.album || m.title) tags.push(tagAtom('©alb', m.album || m.title));
     if (m.narrator) tags.push(tagAtom('©wrt', m.narrator));
     if (m.year) tags.push(tagAtom('©day', String(m.year)));
+    if (m.description) { tags.push(tagAtom('desc', m.description.slice(0, 255))); tags.push(tagAtom('ldes', m.description)); }
     tags.push(tagAtom('©gen', m.genre || 'Audiobook'));
     tags.push(tagAtom('©too', 'Audiobook Studio'));
     if (brand === 'M4B ') tags.push(box('stik', full('data', 0, 21, u32(0), u8(2))));

@@ -6,6 +6,8 @@ const Quick = (() => {
   };
   const st = Object.assign({ text: '', voice: 'bm_george', speed: 1, fmt: 'mp3', bitrate: 96, name: '', engine: 'auto', open: true, follow: true, capMode: '' }, store.get());
   if (!st.capMode) st.capMode = st.follow === false ? 'off' : 'text';
+  // older versions had a separate Kokoro-only switch; the voice list now holds both kinds
+  if (st.engine === 'web' && Engine.available().apple) { if (!st.appleVoice) st.appleVoice = st.voice; st.engine = 'auto'; }
   let result = null; // { blob, url, name, secs }
   const persist = () => store.set({ text: st.text, voice: st.voice, speed: st.speed, fmt: st.fmt, bitrate: st.bitrate, name: st.name, engine: st.engine, appleVoice: st.appleVoice, open: st.open, capMode: st.capMode });
   const QFMT = { mp3: 'MP3', m4a: 'M4A', wav: 'WAV' };
@@ -16,11 +18,10 @@ const Quick = (() => {
         <button class="btn sm" data-q="toggle">${st.open ? 'Hide' : 'Show'}</button></h2>
       <div class="${st.open ? '' : 'hidden'}">
         <p class="small muted" style="margin:6px 0 0">Type or paste text and turn it into one audio file. For books with chapters and several voices, use a project below.</p>
-        <div class="btns full" style="margin-top:10px"><button class="btn sm" data-q="scan-cam">${ICON.camera.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Scan page</button><button class="btn sm" data-q="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button></div>
+        <div class="btns full" style="margin-top:10px"><button class="btn sm" data-q="scan-cam">${ICON.camera.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Scan page</button><button class="btn sm" data-q="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button><button class="btn sm" data-q="pdf">${ICON.pdf.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} PDF</button>${AI.has('llm') ? `<button class="btn sm ai" data-q="aifix">${ICON.sparkle} Fix pronunciation</button>` : ''}</div>
         <textarea id="q-text" style="margin-top:10px;min-height:150px" placeholder="Type or paste text…">${esc(st.text)}</textarea>
         <div class="small muted" id="q-count" style="text-align:right">${st.text.length.toLocaleString()} characters</div>
         <div class="group">
-          ${Engine.available().apple ? `<label class="qrow"><span>Voices</span><select id="q-eng" class="gsel"><option value="apple" ${Engine.kindFor(st.engine) === 'apple' ? 'selected' : ''}>Apple (fast)</option><option value="web" ${Engine.kindFor(st.engine) !== 'apple' ? 'selected' : ''}>Kokoro (natural, slower)</option></select></label>` : ''}
           <label class="qrow"><span>Voice</span><select id="q-voice" class="gsel">${voiceOptionsFor(st.engine, st)}</select></label>
           <label class="qrow"><span>Speed</span><input type="range" id="q-speed" min="0.6" max="1.5" step="0.05" value="${st.speed}"><span class="gval" id="q-sv">${Number(st.speed).toFixed(2)}×</span></label>
           <label class="qrow"><span>File name</span><input type="text" id="q-name" class="gin" value="${esc(st.name)}" placeholder="speech"></label>
@@ -50,8 +51,7 @@ const Quick = (() => {
     if (!q('q-text')) return;
     q('q-text').oninput = e => { st.text = e.target.value; q('q-count').textContent = st.text.length.toLocaleString() + ' characters'; persist(); };
     q('q-voice').onchange = e => { if (Engine.kindFor(st.engine) === 'apple') st.appleVoice = e.target.value; else st.voice = e.target.value; persist(); };
-    if (q('q-eng')) q('q-eng').onchange = e => { st.engine = e.target.value; persist(); q('q-voice').innerHTML = voiceOptionsFor(st.engine, st); };
-    if (Engine.kindFor(st.engine) === 'apple' && !Engine.appleVoices.length) Engine.loadApple().then(() => { const s = q('q-voice'); if (s) s.innerHTML = voiceOptionsFor(st.engine, st); }).catch(() => {});
+    if (Engine.kindFor(st.engine) === 'apple' && !Engine.appleVoices.length) Engine.loadApple().catch(() => {}).then(() => { const s = q('q-voice'); if (s) s.innerHTML = voiceOptionsFor(st.engine, st); });
     q('q-speed').oninput = e => { st.speed = Number(e.target.value); q('q-sv').textContent = st.speed.toFixed(2) + '×'; persist(); };
     q('q-name').oninput = e => { st.name = e.target.value; persist(); };
     q('q-br').onchange = e => { st.bitrate = Number(e.target.value); persist(); };
@@ -99,20 +99,21 @@ const Quick = (() => {
         try {
           await Engine.ensure(st.engine, f => { b.textContent = Math.round(f * 100) + '%'; });
           b.textContent = 'Speaking…';
-          const r = await Engine.synth(st.engine, `Hello, this is ${Engine.voiceLabel(st.engine, st)}.`, Engine.voiceFor(st.engine, st), st.speed);
+          const r = await Engine.synth(st.engine, `Hello, this is ${Engine.voiceLabel(st.engine, st).replace(' (Kokoro)', '')}.`, Engine.voiceFor(st.engine, st), st.speed, f => { b.textContent = Math.round(f * 100) + '%'; });
           await Player.playRaw([r.data], r.sr);
         } catch (err) { ask('Voice engine problem', esc(err.message || err), [{ label: 'OK', primary: true }]); }
         b.disabled = false; b.textContent = old; break;
       }
       case 'make': await make(root); break;
+      case 'aifix': AI.fixPronunciation(st.text, (text, n) => { st.text = text; persist(); const ta = $('#q-text', root); if (ta) ta.value = text; toast(`Changed ${n} word${n === 1 ? '' : 's'} so they’re read properly.`); }); break;
       case 'scan-cam': case 'scan-lib':
-        Scan.start(b.dataset.q === 'scan-cam', async text => {
-          let mode = 'replace';
-          if (st.text.trim()) mode = await ask('Add scanned text', 'There\u2019s already text in Quick speech.', [{ label: 'Add to the end', value: 'add', primary: true }, { label: 'Replace it', value: 'replace' }, { label: 'Cancel', value: null }]);
-          if (!mode) return;
-          st.text = mode === 'add' ? st.text.trim() + '\n\n' + text : text; persist();
-          const ta = $('#q-text', root); if (ta) { ta.value = st.text; $('#q-count', root).textContent = st.text.length.toLocaleString() + ' characters'; ta.scrollIntoView({ block: 'center' }); }
-          toast('Text ready — tap Create audio.');
+        Scan.start(b.dataset.q === 'scan-cam', text => useText(text, root));
+        break;
+      case 'pdf':
+        PDFImport.start((text, r, name) => {
+          if (!st.name.trim()) { st.name = name; persist(); const n = $('#q-name', root); if (n) n.value = name; }
+          if (r.scanned) toast(`${r.scanned} picture page${r.scanned === 1 ? ' was' : 's were'} scanned — check the text.`);
+          Scan.review(text, null, txt => useText(txt, root));
         });
         break;
       case 'srt': if (result) await deliver([{ blob: new Blob([Captions.srt(result.segs)], { type: 'text/plain' }), name: result.name.replace(/\.[^.]+$/, '.srt') }], 'text/plain'); break;
@@ -130,6 +131,15 @@ const Quick = (() => {
     return true;
   }
 
+  async function useText(text, root) {
+    let mode = 'replace';
+    if (st.text.trim()) mode = await ask('Add text', 'There\u2019s already text in Quick speech.', [{ label: 'Add to the end', value: 'add', primary: true }, { label: 'Replace it', value: 'replace' }, { label: 'Cancel', value: null }]);
+    if (!mode) return;
+    st.text = mode === 'add' ? st.text.trim() + '\n\n' + text : text; persist();
+    const ta = $('#q-text', root); if (ta) { ta.value = st.text; $('#q-count', root).textContent = st.text.length.toLocaleString() + ' characters'; ta.scrollIntoView({ block: 'center' }); }
+    toast('Text ready — tap Create audio.');
+  }
+
   async function make(root) {
     const text = st.text.trim();
     if (!text) return toast('Type some text first.');
@@ -145,13 +155,19 @@ const Quick = (() => {
       const total = pieces.reduce((a, p) => a + p.text.length, 0);
       for (let i = 0; i < pieces.length; i++) {
         if (Progress.cancelled) throw new Error('Cancelled');
-        const el = (performance.now() - t0) / 1000, eta = done ? el / done * (total - done) : 0;
-        Progress.set(i / pieces.length, `Speaking part ${i + 1} of ${pieces.length}${eta > 5 ? ` · about ${fmtLong(eta)} left` : ''}`);
-        const r = await Engine.synth(st.engine, pieces[i].text, Engine.voiceFor(st.engine, st), st.speed);
+        const vq = Engine.voiceFor(st.engine, st), kq = Engine.kindOfVoice(st.engine, vq);
+        Progress.set(i / pieces.length, `Speaking part ${i + 1} of ${pieces.length}`);
+        const left = estimateSecs(pieces.slice(i), () => kq);
+        if (pieces.length > 1) Progress.eta(etaLine(left.secs, left.rough && !i, Math.round(i / pieces.length * 100), !i));
+        const warm = Engine.isReady(kq), ts = performance.now();
+        const r = await Engine.synth(st.engine, pieces[i].text, vq, st.speed, (f, m) => Progress.set(f, m));
+        if (warm) Speed.add(kq, pieces[i].text.length, (performance.now() - ts) / 1000);
         const [data] = await resampleChannels([r.data], r.sr, sr, 1);
         const gap = new Float32Array(Math.round(pieces[i].gap * sr));
         const [vs, ve] = Captions.speechBounds(data, sr);
-        segs.push({ text: pieces[i].text, s: frames / sr + vs, e: frames / sr + ve });
+        let times = null;
+        if (AI.exact.on) { Progress.set(null, `Timing words · part ${i + 1} of ${pieces.length}`); try { const wt = await AI.timeWords(pieces[i].text, data, sr); if (wt) times = wt.map(([a, b]) => [frames / sr + a, frames / sr + b]); } catch (e) { console.warn('word timing', e); } }
+        segs.push({ text: pieces[i].text, s: frames / sr + vs, e: frames / sr + ve, times });
         await enc.write([data]); await enc.write([gap]);
         frames += data.length + gap.length; done += pieces[i].text.length;
       }
