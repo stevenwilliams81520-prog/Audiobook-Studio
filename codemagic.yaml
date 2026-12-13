@@ -25,6 +25,8 @@ workflows:
           sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' ios/App/App.xcodeproj/project.pbxproj
           if [ -f ios/App/Podfile ]; then sed -i '' "s/^platform :ios, .*/platform :ios, '15.0'/" ios/App/Podfile; fi
           if [ -f ios/App/CapApp-SPM/Package.swift ]; then sed -i '' 's/\.iOS(\.v1[0-4])/.iOS(.v15)/g' ios/App/CapApp-SPM/Package.swift; fi
+          # Xcode 27 refuses anything below iOS 15, including the plugins (Pods)
+          if [ -f ios/App/Pods/Pods.xcodeproj/project.pbxproj ]; then sed -i '' -E 's/IPHONEOS_DEPLOYMENT_TARGET = ([0-9]|1[0-4])(\.[0-9]+)*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' ios/App/Pods/Pods.xcodeproj/project.pbxproj; fi
           grep -m1 "IPHONEOS_DEPLOYMENT_TARGET" ios/App/App.xcodeproj/project.pbxproj
       - name: Copy web app into iOS project
         script: npx cap sync ios
