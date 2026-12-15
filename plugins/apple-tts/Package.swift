@@ -17,10 +17,9 @@ let package = Package(
                 .product(name: "Capacitor", package: "capacitor-swift-pm"),
                 .product(name: "Cordova", package: "capacitor-swift-pm")
             ],
-            path: "ios/Sources/AppleTTSPlugin",
-            linkerSettings: [
-                .unsafeFlags(["-weak_framework", "FoundationModels", "-weak_framework", "ImagePlayground"])
-            ]
+            path: "ios/Sources/AppleTTSPlugin"
+            // FoundationModels and ImagePlayground are weak-linked by the App target's
+            // OTHER_LDFLAGS (scripts/ios-voiceclone.sh); unsafe flags aren't allowed in packages.
         )
     ]
 )
