@@ -19,7 +19,13 @@ workflows:
         script: npm install
       - name: Add iOS platform (Swift Package Manager, needed for the voice cloning models)
         script: |
-          if [ ! -d ios ]; then npx cap add ios --packagemanager SPM; fi
+          if [ ! -d ios ]; then
+            # Capacitor 7's "add" lowercases SPM, then runs CocoaPods by mistake and stops with
+            # "no Podfile". The Swift Package project is already in place by then, and
+            # "cap sync" (next steps) recognises it, so that error is expected and ignored.
+            npx cap add ios --packagemanager SPM || true
+            if [ ! -d ios/App/CapApp-SPM ]; then echo "The Swift Package iOS project wasn't created"; exit 1; fi
+          fi
       - name: Raise minimum iOS version to 18.0 (voice cloning needs it)
         script: &raise_ios |
           sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 18.0;/g' ios/App/App.xcodeproj/project.pbxproj
