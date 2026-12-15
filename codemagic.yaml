@@ -29,7 +29,7 @@ workflows:
       - name: Raise minimum iOS version to 18.0 (voice cloning needs it)
         script: &raise_ios |
           sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 18.0;/g' ios/App/App.xcodeproj/project.pbxproj
-          if [ -f ios/App/CapApp-SPM/Package.swift ]; then sed -i '' -E 's/\.iOS\(\.v1[0-7]\)/.iOS("18.0")/g' ios/App/CapApp-SPM/Package.swift; grep -n "iOS(" ios/App/CapApp-SPM/Package.swift; fi
+          if [ -f ios/App/CapApp-SPM/Package.swift ]; then sed -i '' -E 's/\.iOS\(\.v[0-9]+\)/.iOS("18.0")/g' ios/App/CapApp-SPM/Package.swift; grep -n "iOS(" ios/App/CapApp-SPM/Package.swift; fi
           grep -m1 "IPHONEOS_DEPLOYMENT_TARGET" ios/App/App.xcodeproj/project.pbxproj
       - name: Copy web app into iOS project
         script: |
