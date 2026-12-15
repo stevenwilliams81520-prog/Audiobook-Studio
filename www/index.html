@@ -3600,16 +3600,35 @@ function promptText(title, value, opts = {}) {
     el.onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; const v = inp.value; closeModal(); res(b.dataset.v === '1' ? v : null); };
   });
 }
+/* keep the screen on (and the PC awake) while a long job runs; the phone would otherwise lock and pause it */
+const KeepAwake = (() => {
+  const plug = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppleTTS) || null;
+  let lock = null, on = false;
+  async function set(v) {
+    if (v === on) return; on = v;
+    try {
+      const p = plug();
+      if (p && p.keepAwake) return await p.keepAwake({ on: v });
+      if (window.desktop && window.desktop.keepAwake) return await window.desktop.keepAwake(v);
+      if (navigator.wakeLock) { if (v) lock = await navigator.wakeLock.request('screen'); else if (lock) { await lock.release(); lock = null; } }
+    } catch {}
+  }
+  const supported = () => !!((plug() && plug().keepAwake) || (window.desktop && window.desktop.keepAwake) || navigator.wakeLock);
+  return { set, supported };
+})();
 const Progress = {
   cancelled: false,
   open(title, cancellable = true) {
     this.cancelled = false;
-    const el = openModal(`<h2>${esc(title)}</h2><div class="bar"><i id="pgb"></i></div><div id="pgt" class="small muted">Starting…</div><div id="pgx"></div>${cancellable ? '<div class="btns full"><button class="btn" id="pgc">Cancel</button></div>' : ''}`);
+    // long jobs (the ones you can cancel) keep the screen on until they finish
+    const awake = cancellable && KeepAwake.supported();
+    if (awake) KeepAwake.set(true);
+    const el = openModal(`<h2>${esc(title)}</h2><div class="bar"><i id="pgb"></i></div><div id="pgt" class="small muted">Starting…</div><div id="pgx"></div>${awake ? `<div class="small muted" style="margin-top:8px">${window.desktop ? 'Your PC won’t go to sleep until this finishes.' : 'The screen stays on until this finishes. Keep Audiobook Studio open; switching to another app pauses it.'}</div>` : ''}${cancellable ? '<div class="btns full"><button class="btn" id="pgc">Cancel</button></div>' : ''}`);
     const c = $('#pgc', el); if (c) c.onclick = () => { this.cancelled = true; c.disabled = true; c.textContent = 'Cancelling…'; };
   },
   eta(text) { const x = $('#pgx'); if (x) { x.className = 'small eta'; x.textContent = text || ''; } },
   set(frac, text) { const b = $('#pgb'), t = $('#pgt'); if (b && frac != null) b.style.width = clamp(frac, 0, 1) * 100 + '%'; if (t && text) t.textContent = text; },
-  close() { closeModal(); }
+  close() { KeepAwake.set(false); closeModal(); }
 };
 
 /* ---------- persistence & undo ---------- */
