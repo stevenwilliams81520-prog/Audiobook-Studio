@@ -777,4 +777,5 @@ window.addEventListener('pointerdown', () => { try { Player.ensure(); } catch {}
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 if (Engine.available().apple) Engine.loadApple().then(() => { if (S.view === 'home') render(); }).catch(() => {});
 AI.load().then(st => { if (st.llm || st.vision || st.speech || st.images) render(); });
+if (VoiceClone.available()) VoiceClone.refresh().then(v => { if (v.length && S.view !== 'myvoice') render(); });
 render();

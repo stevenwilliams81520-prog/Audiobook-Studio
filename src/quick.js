@@ -9,7 +9,16 @@ const Quick = (() => {
   // older versions had a separate Kokoro-only switch; the voice list now holds both kinds
   if (st.engine === 'web' && Engine.available().apple) { if (!st.appleVoice) st.appleVoice = st.voice; st.engine = 'auto'; }
   let result = null; // { blob, url, name, secs }
-  const persist = () => store.set({ text: st.text, voice: st.voice, speed: st.speed, fmt: st.fmt, bitrate: st.bitrate, name: st.name, engine: st.engine, appleVoice: st.appleVoice, open: st.open, capMode: st.capMode });
+  st.langVoices = st.langVoices || {};   // two-language text: the voice for each other language
+  const persist = () => store.set({ text: st.text, voice: st.voice, speed: st.speed, fmt: st.fmt, bitrate: st.bitrate, name: st.name, engine: st.engine, appleVoice: st.appleVoice, open: st.open, capMode: st.capMode, langVoices: st.langVoices });
+  // languages in the text worth their own voice (only when there are two or more)
+  const textLangs = () => { const l = Langs.significant(st.text); return l.length > 1 ? l : []; };
+  const voiceOf = code => st.langVoices[code] || suggestVoice(code, st.engine, st);
+  function langHtml() {
+    const langs = textLangs(); if (!langs.length) return '';
+    return langs.slice(1).map(l => `<label class="qrow"><span>${esc(Langs.name(l.code))}</span><select class="gsel" data-qlv="${l.code}">${voiceOptionsFor(st.engine, { appleVoice: voiceOf(l.code), voice: voiceOf(l.code) })}</select></label>`).join('')
+      + `<div class="small muted" style="padding:6px 2px 2px">Two languages found: ${esc(Langs.name(langs[0].code))} is read by the voice above${langs.length > 2 ? ', the others' : `, ${esc(Langs.name(langs[1].code))}`} by ${langs.length > 2 ? 'theirs' : 'this one'}.</div>`;
+  }
   const QFMT = { mp3: 'MP3', m4a: 'M4A', wav: 'WAV' };
 
   function html() {
@@ -18,11 +27,12 @@ const Quick = (() => {
         <button class="btn sm" data-q="toggle">${st.open ? 'Hide' : 'Show'}</button></h2>
       <div class="${st.open ? '' : 'hidden'}">
         <p class="small muted" style="margin:6px 0 0">Type or paste text and turn it into one audio file. For books with chapters and several voices, use a project below.</p>
-        <div class="btns full" style="margin-top:10px"><button class="btn sm" data-q="scan-cam">${ICON.camera.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Scan page</button><button class="btn sm" data-q="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button><button class="btn sm" data-q="pdf">${ICON.pdf.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} PDF</button>${AI.has('llm') ? `<button class="btn sm ai" data-q="aifix">${ICON.sparkle} Fix pronunciation</button>` : ''}</div>
+        <div class="btns full" style="margin-top:10px"><button class="btn sm" data-q="scan-cam">${ICON.camera.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Scan page</button><button class="btn sm" data-q="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button><button class="btn sm" data-q="pdf">${ICON.pdf.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} PDF</button><label class="btn sm">Text file<input type="file" accept=".txt,text/plain" id="q-txt" hidden></label>${AI.has('llm') ? `<button class="btn sm ai" data-q="aifix">${ICON.sparkle} Fix pronunciation</button>` : ''}</div>
         <textarea id="q-text" style="margin-top:10px;min-height:150px" placeholder="Type or paste text…">${esc(st.text)}</textarea>
         <div class="small muted" id="q-count" style="text-align:right">${st.text.length.toLocaleString()} characters</div>
         <div class="group">
           <label class="qrow"><span>Voice</span><select id="q-voice" class="gsel">${voiceOptionsFor(st.engine, st)}</select></label>
+          <div id="q-langs">${langHtml()}</div>
           <label class="qrow"><span>Speed</span><input type="range" id="q-speed" min="0.6" max="1.5" step="0.05" value="${st.speed}"><span class="gval" id="q-sv">${Number(st.speed).toFixed(2)}×</span></label>
           <label class="qrow"><span>File name</span><input type="text" id="q-name" class="gin" value="${esc(st.name)}" placeholder="speech"></label>
           <label class="qrow"><span>Quality</span><select id="q-br" class="gsel" ${st.fmt === 'wav' ? 'disabled' : ''}>${[64, 96, 128].map(b => `<option value="${b}" ${st.bitrate === b ? 'selected' : ''}>${b} kbps</option>`).join('')}</select></label>
@@ -49,7 +59,11 @@ const Quick = (() => {
   function bind(root) {
     const q = id => $('#' + id, root);
     if (!q('q-text')) return;
-    q('q-text').oninput = e => { st.text = e.target.value; q('q-count').textContent = st.text.length.toLocaleString() + ' characters'; persist(); };
+    q('q-txt').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!st.name.trim()) { st.name = f.name.replace(/\.[^.]+$/, ''); persist(); q('q-name').value = st.name; } useText((await f.text()).replace(/\r\n?/g, '\n'), root); };
+    let lt = null;
+    const refreshLangs = () => { const d = q('q-langs'); if (d) d.innerHTML = langHtml(); };
+    q('q-text').oninput = e => { st.text = e.target.value; q('q-count').textContent = st.text.length.toLocaleString() + ' characters'; persist(); clearTimeout(lt); lt = setTimeout(refreshLangs, 700); };
+    q('q-langs').onchange = e => { const c = e.target.dataset.qlv; if (c) { st.langVoices[c] = e.target.value; persist(); } };
     q('q-voice').onchange = e => { if (Engine.kindFor(st.engine) === 'apple') st.appleVoice = e.target.value; else st.voice = e.target.value; persist(); };
     if (Engine.kindFor(st.engine) === 'apple' && !Engine.appleVoices.length) Engine.loadApple().catch(() => {}).then(() => { const s = q('q-voice'); if (s) s.innerHTML = voiceOptionsFor(st.engine, st); });
     q('q-speed').oninput = e => { st.speed = Number(e.target.value); q('q-sv').textContent = st.speed.toFixed(2) + '×'; persist(); };
@@ -137,14 +151,26 @@ const Quick = (() => {
     if (!mode) return;
     st.text = mode === 'add' ? st.text.trim() + '\n\n' + text : text; persist();
     const ta = $('#q-text', root); if (ta) { ta.value = st.text; $('#q-count', root).textContent = st.text.length.toLocaleString() + ' characters'; ta.scrollIntoView({ block: 'center' }); }
-    toast('Text ready — tap Create audio.');
+    const d = $('#q-langs', root); if (d) d.innerHTML = langHtml();
+    const n = textLangs().length;
+    toast(n ? `Text ready in ${n} languages — check the voice for each, then tap Create audio.` : 'Text ready — tap Create audio.');
   }
 
   async function make(root) {
     const text = st.text.trim();
     if (!text) return toast('Type some text first.');
     const paras = text.replace(/\r/g, '').split(/\n\s*\n+/).map(p => p.trim()).filter(Boolean);
-    const pieces = paras.map((p, i) => chunkText(p).map((c, j, arr) => ({ text: c, gap: j === arr.length - 1 ? (i === paras.length - 1 ? 0.4 : 0.7) : 0.12 }))).flat();
+    let pieces = paras.map((p, i) => chunkText(p).map((c, j, arr) => ({ text: c, gap: j === arr.length - 1 ? (i === paras.length - 1 ? 0.4 : 0.7) : 0.12 }))).flat();
+    // two languages: each sentence is read by the voice for its language
+    const langs = textLangs();
+    if (langs.length) {
+      const among = langs.map(l => l.code), main = Engine.voiceFor(st.engine, st);
+      const ps = Langs.segment(text, among).filter(p => p.segments.length);
+      pieces = ps.map((p, i) => p.segments.map((s, si) => chunkText(s.text).map((c, j, arr) => ({
+        text: c, lang: s.lang, voice: s.lang === among[0] ? main : voiceOf(s.lang),
+        gap: j < arr.length - 1 ? 0.12 : si < p.segments.length - 1 ? 0.3 : i === ps.length - 1 ? 0.4 : 0.7
+      }))).flat()).flat();
+    }
     const sr = 24000;
     Progress.open('Creating audio');
     try {
@@ -155,12 +181,12 @@ const Quick = (() => {
       const total = pieces.reduce((a, p) => a + p.text.length, 0);
       for (let i = 0; i < pieces.length; i++) {
         if (Progress.cancelled) throw new Error('Cancelled');
-        const vq = Engine.voiceFor(st.engine, st), kq = Engine.kindOfVoice(st.engine, vq);
+        const vq = pieces[i].voice || Engine.voiceFor(st.engine, st), kq = Engine.kindOfVoice(st.engine, vq);
         Progress.set(i / pieces.length, `Speaking part ${i + 1} of ${pieces.length}`);
         const left = estimateSecs(pieces.slice(i), () => kq);
         if (pieces.length > 1) Progress.eta(etaLine(left.secs, left.rough && !i, Math.round(i / pieces.length * 100), !i));
         const warm = Engine.isReady(kq), ts = performance.now();
-        const r = await Engine.synth(st.engine, pieces[i].text, vq, st.speed, (f, m) => Progress.set(f, m));
+        const r = await Engine.synth(st.engine, pieces[i].text, vq, st.speed, (f, m) => Progress.set(f, m), { language: pieces[i].lang });
         if (warm) Speed.add(kq, pieces[i].text.length, (performance.now() - ts) / 1000);
         const [data] = await resampleChannels([r.data], r.sr, sr, 1);
         const gap = new Float32Array(Math.round(pieces[i].gap * sr));
@@ -186,5 +212,7 @@ const Quick = (() => {
     }
   }
 
-  return { html, bind, onClick };
+  // a cloned voice was renamed on the My Voice page
+  function relinkVoice(from, to) { if (st.appleVoice === from) { st.appleVoice = to; persist(); } if (st.voice === from) { st.voice = to; persist(); } }
+  return { relinkVoice, html, bind, onClick };
 })();

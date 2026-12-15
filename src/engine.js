@@ -118,6 +118,11 @@ const Engine = (() => {
         return { sr: 24000, data: f };
       }
     },
+    clone: {
+      label: 'Cloned voices',
+      async load() { return {}; },
+      async synth(text, voice, speed, onProgress, opts) { return VoiceClone.speak(VoiceClone.idOf(voice), text, onProgress, opts && opts.language); }
+    },
     mock: {
       label: 'Test tones',
       async load() { return { sampleRate: 24000 }; },
@@ -146,18 +151,21 @@ const Engine = (() => {
     loadApple,
     async reloadApple() { appleList = null; return loadApple(); },
     get appleVoices() { return appleList || []; },
+    // the best device voice for a language code ('cy', 'fr'…), if there is one
+    bestFor(lang) { const v = bestApple(lang === 'en' ? 'en-GB' : lang) || bestApple(lang); return v ? v.id : null; },
     get appleVoicesLoaded() { return !!appleList; },
     // the voice id to use for a cast member / quick speech settings under a given engine.
     // With the device's voices, the list also offers Kokoro voices, so one book can mix both.
     voiceFor(pref, ent) {
       if (pick(pref) !== 'apple') return ent.voice;
       const a = ent.appleVoice;
-      if (a && (isKokoro(a) || (appleList || []).some(v => v.id === a))) return a;
+      if (a && (isKokoro(a) || VoiceClone.isClone(a) || (appleList || []).some(v => v.id === a))) return a;
       const b = bestApple('en-GB') || bestApple('en'); return b ? b.id : '';
     },
     // which engine actually speaks a given voice
     kindOfVoice(pref, voice) {
       const k = pick(pref);
+      if (VoiceClone.isClone(voice)) return 'clone';
       if (k === 'apple' && isKokoro(voice)) return nativePlugin() ? 'native' : 'web';
       return k;
     },
@@ -165,6 +173,7 @@ const Engine = (() => {
       const id = this.voiceFor(pref, ent);
       if (pick(pref) !== 'apple') return voiceName(id);
       if (isKokoro(id)) return voiceName(id) + ' (Kokoro)';
+      if (VoiceClone.isClone(id)) { const c = VoiceClone.byId(VoiceClone.idOf(id)); return c ? VoiceClone.display(c) : VoiceClone.idOf(id); }
       const v = (appleList || []).find(x => x.id === id);
       return v ? v.name : SYS_VOICES + ' voice';
     },
@@ -178,9 +187,10 @@ const Engine = (() => {
     },
     get kindNow() { return kind; },
     isReady(k) { return !!ready[k]; },
-    async synth(pref, text, voice, speed, onProgress) {
+    // opts.language: the language this text is in (cloned voices speak it; other voices have their own)
+    async synth(pref, text, voice, speed, onProgress, opts) {
       const e = await this.ensure(pref, onProgress, this.kindOfVoice(pref, voice));
-      return e.synth(text, voice, speed);
+      return e.synth(text, voice, speed, onProgress, opts || {});
     }
   };
 })();
@@ -211,5 +221,8 @@ function voiceOptionsFor(pref, ent) {
   const kgroups = {};
   for (const [id, n, g] of VOICES) (kgroups[g] = kgroups[g] || []).push(`<option value="${id}" ${id === sel ? 'selected' : ''}>${n} (Kokoro)</option>`);
   const kok = Object.entries(kgroups).map(([g, o]) => `<optgroup label="Kokoro — ${g} · natural, slower">${o.join('')}</optgroup>`).join('');
-  return sys + kok;
+  // your own cloned voices come first
+  let mine = VoiceClone.optionsHtml(sel);
+  if (VoiceClone.isClone(sel) && !mine.includes(`value="${esc(sel)}"`)) mine = `<optgroup label="My cloned voices"><option value="${esc(sel)}" selected>${esc(VoiceClone.idOf(sel))}</option></optgroup>` + mine;
+  return mine + sys + kok;
 }

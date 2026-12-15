@@ -231,3 +231,21 @@ html.dark .seg button.on { background: var(--accent); color: var(--accent-ink); 
 .pbar i { display: block; height: 100%; background: var(--accent); }
 .bookprog h2 { margin-bottom: 8px; }
 #pgx.eta { margin-top: 6px; font-weight: 600; color: var(--ink); }
+
+/* My Voice */
+.vc-statement { margin-top: 14px; padding: 14px; border-radius: 14px; background: var(--acc-soft); font-size: 18px; line-height: 1.5; }
+.vc-rec { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; }
+.vc-rec .grow { flex: 1; min-width: 0; }
+.vc-mic { width: 58px; height: 58px; flex: none; border-radius: 50%; border: 0; background: var(--danger); color: #fff; font-size: 24px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.vc-mic.on { background: #111; animation: vcpulse 1.2s infinite; }
+html.dark .vc-mic.on { background: #fff; color: #111; }
+.vc-mic.sm { width: 44px; height: 44px; font-size: 18px; }
+.vc-mic:disabled { opacity: .35; }
+@keyframes vcpulse { 50% { box-shadow: 0 0 0 8px rgba(214,52,44,.25); } }
+.vc-meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-bottom: 6px; }
+.vc-meter i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .1s; }
+.vc-part { align-items: center; }
+.vc-tick { width: 26px; height: 26px; flex: none; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 800; color: #fff; }
+.vc-tick.ok { background: var(--ok); border-color: var(--ok); }
+.vc-part .grow b { white-space: normal; overflow: visible; display: block; }
+.vc-part .grow .small { display: block; }

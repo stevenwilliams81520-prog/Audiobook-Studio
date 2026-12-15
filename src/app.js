@@ -23,6 +23,7 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
+  mic: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   sparkle: '<svg width="16" height="16" style="vertical-align:-3px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/><path d="M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z"/></svg>',
   pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8.5 17v-4h1.3a1.3 1.3 0 0 1 0 2.6H8.5M13 13v4h1a2 2 0 0 0 0-4z"/></svg>',
   photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
@@ -38,7 +39,7 @@ const S = {
 const chapter = () => S.project && (S.project.chapters.find(c => c.id === S.chapterId) || S.project.chapters[0]);
 const castById = id => S.project.cast.find(c => c.id === id) || S.project.cast[0];
 const trackById = id => chapter().tracks.find(t => t.id === id);
-const genKey = cast => { const e = S.project ? S.project.engine : 'auto', v = Engine.voiceFor(e, cast); return `${Engine.kindOfVoice(e, v)}|${v}|${cast.speed}`; };
+const genKey = cast => { const e = S.project ? S.project.engine : 'auto', v = Engine.voiceFor(e, cast); return `${Engine.kindOfVoice(e, v)}|${v}|${cast.speed}${VoiceClone.isClone(v) ? '|' + VoiceClone.settingsKey(VoiceClone.idOf(v)) + '|' + (cast.lang || '') : ''}`; };
 // mark ready clips whose voice settings no longer match as needing regeneration; returns how many
 function markStale(castId) {
   let n = 0;
@@ -327,7 +328,7 @@ async function generate(clips, title) {
       Progress.eta(etaLine(left.secs, left.rough && !i, Math.round(i / todo.length * 100), !i));
       try {
         const k = kinds[i], warm = Engine.isReady(k), ts = performance.now();
-        const r = await Engine.synth(p.engine, c.text, Engine.voiceFor(p.engine, cast), cast.speed, (f, m) => Progress.set(f, m));
+        const r = await Engine.synth(p.engine, c.text, Engine.voiceFor(p.engine, cast), cast.speed, (f, m) => Progress.set(f, m), { language: cast.lang });
         if (warm) Speed.add(k, c.text.length, (performance.now() - ts) / 1000);
         const ch = await resampleChannels([r.data], r.sr, p.sampleRate, 1);
         const id = await AudioLib.save(ch, p.sampleRate);
@@ -373,6 +374,7 @@ async function gcAudio() {
 function render() {
   const app = $('#app');
   if (S.view === 'home') return renderHome(app);
+  if (S.view === 'myvoice') return VoiceClone.render(app);
   renderProject(app);
 }
 
@@ -390,6 +392,10 @@ async function renderHome(app) {
           <div class="grow"><b>${esc(p.title)}</b><span class="small muted">${(() => { const st = p.chapters.map(chapterState), d = st.filter(s => s === 'done').length, todo = st.filter(s => s === 'partial' || s === 'unbuilt').length; return p.chapters.length > 1 && d && todo ? `${d} of ${d + todo} chapters converted` : `${p.chapters.length} chapter${p.chapters.length === 1 ? '' : 's'} · ${n} clips`; })()} · ${p.cast.length} voice${p.cast.length === 1 ? '' : 's'}</span></div>
           <button class="btn sm" data-more="${p.id}">•••</button></div>`;
       }).join('')}</div>` : `<div class="empty" style="padding:20px"><p class="small">No projects yet. A project holds a whole book: chapters, a voice for each character, a multi-track timeline for music and effects, and audiobook export (M4B, MP3, M4A, WAV).</p></div>`}
+      ${VoiceClone.available() || window.desktop ? `<div class="list" style="margin-top:12px"><div class="item myvoice" data-a="myvoice" style="cursor:pointer">
+          <div class="cover-sm" style="background:var(--acc-soft);color:var(--accent)">${ICON.mic}</div>
+          <div class="grow"><b>My Voice</b><span class="small muted">${VoiceClone.voices.length ? `${VoiceClone.voices.length} cloned voice${VoiceClone.voices.length === 1 ? '' : 's'} · make another` : 'Record a short statement and books can be read in your own voice'}</span></div>
+          <span class="muted" style="font-size:22px">›</span></div></div>` : ''}
       <div style="height:8px"></div>
       ${Quick.html()}
     </div></main>`;
@@ -397,6 +403,7 @@ async function renderHome(app) {
   app.onclick = async e => {
     if (await Quick.onClick(e, app)) return;
     if (e.target.closest('[data-a=theme]')) return Theme.openSheet();
+    if (e.target.closest('[data-a=myvoice]')) { S.view = 'myvoice'; return render(); }
     const more = e.target.closest('[data-more]');
     if (more) {
       e.stopPropagation();
@@ -506,6 +513,7 @@ function renderScript(main) {
         <button class="btn sm" data-s="scan-lib">${ICON.photo.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Photo</button>
         <button class="btn sm" data-s="pdf">${ICON.pdf.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} PDF</button>
         <button class="btn sm" data-s="speakers">Find characters</button>
+        <button class="btn sm" data-s="langs">Two languages</button>
         ${AI.has('llm') ? `<button class="btn sm ai" data-s="ai-speak">${ICON.sparkle} Find who speaks</button><button class="btn sm ai" data-s="ai-fix">${ICON.sparkle} Fix pronunciation</button>` : ''}
         <button class="btn sm" data-s="book">Import whole book…</button>
         <label class="btn sm">Open .txt<input type="file" accept=".txt,text/plain" id="txtfile" hidden></label>
@@ -517,7 +525,7 @@ function renderScript(main) {
     </div></div>`;
   const ta = $('#scr');
   ta.oninput = () => { ch.script = ta.value; save(); const b = parseScript(ta.value, p.cast, p.paraGap, p.lineGap); $('#scr-info').textContent = `${b.length} line${b.length === 1 ? '' : 's'} · edits not on the timeline until you rebuild`; };
-  $('#txtfile').onchange = async ev => { const f = ev.target.files[0]; if (!f) return; const txt = await f.text(); importBook(txt); };
+  $('#txtfile').onchange = async ev => { const f = ev.target.files[0]; if (!f) return; const txt = await f.text(); importBook(txt); offerLanguages(txt); };
   main.onclick = async e => {
     if (e.target.closest('[data-book=rest]')) return convertRemaining();
     const b = e.target.closest('[data-s]'); if (!b) return;
@@ -547,6 +555,7 @@ function renderScript(main) {
         if (how === 'split') { if (!p.title || p.title === 'Untitled audiobook') p.title = name; importBook(text); }
         else { mutate(() => { ch.script = [ch.script.trim(), text].filter(Boolean).join('\n\n'); }); toast(`Added ${r.pages} page${r.pages === 1 ? '' : 's'} of text to this chapter.`); }
         if (r.scanned) toast(`${r.scanned} picture page${r.scanned === 1 ? ' was' : 's were'} scanned — check the text.`);
+        offerLanguages(text);
       });
       return;
     }
@@ -558,6 +567,7 @@ function renderScript(main) {
       return;
     }
     if (k === 'buildall') return buildWholeBook();
+    if (k === 'langs') return splitLanguages(p.chapters.filter(c => (c.script || '').trim()).length > 1 ? null : [ch]);
     if (k === 'ai-speak') return AI.findSpeakers();
     if (k === 'ai-fix') return AI.fixPronunciation(ch.script || '', (text, n) => { mutate(() => { ch.script = text; }); toast(`Changed ${n} word${n === 1 ? '' : 's'} so they\u2019re read properly.`); });
     if (k === 'speakers') {
@@ -580,6 +590,72 @@ function importBook(text) {
     S.chapterId = p.chapters[emptyOnly ? 0 : p.chapters.length - parts.length].id;
   });
   toast(`Imported ${parts.length} chapter${parts.length === 1 ? '' : 's'}.`);
+}
+
+/* ---------- two languages: a character and voice for each ---------- */
+// after importing text: if it's in two (or more) languages, offer a voice for each
+function offerLanguages(text) {
+  const langs = Langs.significant(text);
+  if (langs.length > 1) setTimeout(() => splitLanguages(null, true), 400);
+}
+// which voice suits a language: your cloned voice for it, else the device's voice for it
+function voiceForLanguage(code, p) {
+  const have = p.cast.find(c => c.lang === code);
+  if (have) return Engine.voiceFor(p.engine, have);
+  return suggestVoice(code, p.engine, p.cast[0]);
+}
+function suggestVoice(code, engine, fallback) {
+  const clones = VoiceClone.voices;
+  const cl = clones.find(v => v.language === code) || clones.find(v => v.language === 'en-' + code) || (code === 'en' && clones.find(v => v.language.startsWith('en-')));
+  if (cl) return 'clone:' + cl.id;
+  return Engine.bestFor(code) || Engine.voiceFor(engine, fallback);
+}
+async function splitLanguages(chs, offered) {
+  const p = S.project;
+  chs = chs || p.chapters.filter(c => (c.script || '').trim());
+  const text = chs.map(c => c.script || '').join('\n\n');
+  if (!text.trim()) return toast('Add some text first.');
+  const langs = Langs.significant(text);
+  if (langs.length < 2) return toast(langs.length ? `This text is all in ${Langs.name(langs[0].code)}.` : 'Couldn’t tell which language this is.');
+  if (Engine.kindFor(p.engine) === 'apple' && !Engine.appleVoices.length) await Engine.loadApple().catch(() => {});
+  const apple = Engine.kindFor(p.engine) === 'apple';
+  const pick = langs.map(l => voiceForLanguage(l.code, p));
+  const names = langs.map((l, i) => i === 0 ? p.cast[0].name : (p.cast.find(c => c.lang === l.code) || {}).name || Langs.name(l.code).replace(/[^\p{L}0-9 .'’-]/gu, '').trim() || l.code);
+  const el = openModal(`<h2>${offered ? 'Two languages found' : 'A voice for each language'}</h2>
+    <p class="small muted">${chs.length > 1 ? `In ${chs.length} chapters. ` : ''}Each language gets its own character and voice; the script is tagged line by line so you can check it. Your cloned voices speak whichever language their lines are in.</p>
+    ${langs.map((l, i) => `<label class="f">${esc(Langs.name(l.code))} · ${Math.round(l.share * 100)}% <span class="small muted">→ ${esc(names[i])}${i === 0 ? ' (reads untagged text)' : ''}</span></label>
+      <select data-lv="${i}">${voiceOptionsFor(p.engine, { appleVoice: pick[i], voice: pick[i] })}</select>`).join('')}
+    <div class="btns full"><button class="btn" data-lg="0">${offered ? 'Not now' : 'Cancel'}</button><button class="btn p" data-lg="1">Use these voices</button></div>`);
+  el.onchange = e => { const i = e.target.dataset.lv; if (i != null) pick[+i] = e.target.value; };
+  el.onclick = e => {
+    const b = e.target.closest('[data-lg]'); if (!b) return;
+    closeModal();
+    if (b.dataset.lg !== '1') return;
+    const among = langs.map(l => l.code);
+    let lines = 0;
+    mutate(() => {
+      const castFor = langs.map((l, i) => {
+        let c = i === 0 ? p.cast[0] : p.cast.find(x => x.lang === l.code) || p.cast.find(x => x.name.toLowerCase() === names[i].toLowerCase()) || addCast(names[i]);
+        c.lang = l.code;
+        if (apple || VoiceClone.isClone(pick[i])) c.appleVoice = pick[i]; else c.voice = pick[i];
+        return c;
+      });
+      const byLang = new Map(among.map((code, i) => [code, castFor[i]]));
+      const known = new Set(p.cast.map(c => c.name.trim().toLowerCase()));
+      for (const ch of chs) {
+        const paras = Langs.segment(ch.script || '', among);
+        ch.script = paras.map(par => {
+          if (!par.segments.length) return '';
+          // paragraphs already given to a character stay as they are
+          if (par.text.split('\n').some(l => { const m = SPEAKER_RE.exec(l.trim()); return m && known.has(m[1].trim().toLowerCase()); })) return par.text;
+          if (par.segments.every(s => s.lang === among[0])) return par.text;
+          lines += par.segments.length;
+          return par.segments.map(s => `${byLang.get(s.lang).name}: ${s.text}`).join('\n');
+        }).filter(Boolean).join('\n\n');
+      }
+    });
+    toast(`${langs.map(l => Langs.name(l.code)).join(' and ')} now have their own voices. Build the timeline to hear them.`);
+  };
 }
 
 /* ---------- Voices (cast) tab ---------- */
@@ -623,7 +699,7 @@ function renderCast(main) {
     <div class="card"><h2>Voices</h2>
       <p class="small muted">Each character has a voice and speed. In the script, start a line with the character's name and a colon. The first entry reads any untagged text.</p>
       ${p.cast.map((c, i) => `<div class="cast-item" style="--c:${c.color}" data-c="${c.id}">
-        <div class="full"><label class="f" style="margin-top:0">Name ${i === 0 ? '<span class="pill">reads untagged text</span>' : ''}</label><input type="text" data-k="name" value="${esc(c.name)}"></div>
+        <div class="full"><label class="f" style="margin-top:0">Name ${i === 0 ? '<span class="pill">reads untagged text</span>' : ''}${c.lang ? ` <span class="pill">${esc(Langs.name(c.lang))}</span>` : ''}</label><input type="text" data-k="name" value="${esc(c.name)}"></div>
         <div><label class="f">Voice</label><select data-k="voice">${voiceOptionsFor(p.engine, c)}</select></div>
         <div><label class="f">Speed <span class="rangev">${c.speed.toFixed(2)}×</span></label><input type="range" min="0.6" max="1.5" step="0.05" value="${c.speed}" data-k="speed"></div>
         <div class="full btns" style="margin-top:4px"><button class="btn sm" data-x="hear">Hear sample</button>${i > 0 ? '<button class="btn sm d" data-x="del">Remove</button>' : ''}</div>
