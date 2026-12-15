@@ -6,7 +6,7 @@ css = (root / 'src/app.css').read_text()
 lame = (root / 'vendor/lame.min.js').read_text()
 # statements and OmniVoice languages for making cloned voices (shared with Voice Cloner)
 vc_data = '{"statements":' + (root / 'data/statements.json').read_text() + ',"languages":' + (root / 'data/omnivoice_languages.json').read_text() + '}'
-js = 'const VC_DATA = ' + vc_data + ';\n' + '\n'.join((root / 'src' / f).read_text() for f in ['mp4.js', 'audio.js', 'engine.js', 'captions.js', 'ai.js', 'ocr.js', 'pdfimport.js', 'voices.js', 'app.js', 'quick.js', 'studio.js'])
+js = 'const VC_DATA = ' + vc_data + ';\n' + '\n'.join((root / 'src' / f).read_text() for f in ['mp4.js', 'audio.js', 'engine.js', 'captions.js', 'ai.js', 'ocr.js', 'pdfimport.js', 'voices.js', 'langs.js', 'app.js', 'quick.js', 'studio.js'])
 theme_js = """<script>try{var p=localStorage.getItem('abs_theme')||'auto';if(p==='dark'||(p==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}</script>"""
 html = f'''<!DOCTYPE html>
 <html lang="en">

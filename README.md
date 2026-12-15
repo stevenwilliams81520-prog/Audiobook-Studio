@@ -29,6 +29,11 @@ Home page: **Quick speech** (text → one MP3/M4A/WAV) and **Projects** (chapter
 - Models: **OmniVoice** (k2-fsa, Apache 2.0; 646 languages incl. Welsh, Irish, Breton, Cornish, Manx, Frisian) and **Chatterbox** (Resemble AI, MIT). On iPhone they run on-device via `plugins/voice-clone` (speech-swift, pinned commit) and need an 8 GB iPhone (15 Pro or newer). Statements are in `data/statements.json` (non-Welsh wording not yet checked by native speakers).
 - Windows: optional install (My Voice › Install voice cloning) sets up Python 3.11 environments for the workers in `desktop/voiceclone/`. Voices are kept in `Documents\Audiobook Studio\Voices`.
 
+## Two languages in one text
+- `src/langs.js` finds the language of each sentence (English, Welsh, Irish, Breton, Cornish, Manx and the main European languages).
+- Quick speech: when the text (typed, PDF or .txt) has two languages, a voice row appears for the second one; each sentence is read by its language's voice.
+- Projects: Script › **Two languages** (offered automatically after a PDF or .txt import) gives each language its own character and voice and tags the script line by line. Cloned voices speak the language of their lines.
+
 ## Export notes
 - MP3: ID3 tags, cover art and chapter markers.
 - M4B/M4A: AAC (needs iOS 26+), chapter track, iTunes tags, cover, audiobook media type.
