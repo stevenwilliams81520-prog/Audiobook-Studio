@@ -12,7 +12,8 @@ Home page: **Quick speech** (text → one MP3/M4A/WAV) and **Projects** (chapter
 1. Put this folder in a new GitHub repo and connect it to Codemagic.
 2. `codemagic.yaml` uses the "Berfau ASC" integration and App Apple ID 6835655115.
 3. Register the bundle ID `com.stevenwilliams.audiobookstudio` and create the app record in App Store Connect.
-4. Start the "iOS TestFlight" workflow. The first build creates the `ios/` project automatically.
+4. Start the "iOS TestFlight" workflow. The first build creates the `ios/` project automatically (Swift Package Manager, minimum iOS 18).
+5. Voice cloning needs the **Increased Memory Limit** capability on the App ID: in the Apple Developer site, Identifiers › `com.stevenwilliams.audiobookstudio` › tick *Increased Memory Limit* › Save. Then regenerate the "Audiobook Studio App Store" profile, and in Codemagic delete the old profile and fetch it again. A stale profile gives "doesn't include the Increased Memory Limit capability".
 
 ## Voice engines
 - **apple** (default in the iPhone app) – Apple's built-in voices via the local plugin in `plugins/apple-tts` (Swift, AVSpeechSynthesizer.write). Fast, offline. Enhanced/Premium voices: Settings › Accessibility › Spoken Content › Voices.
@@ -20,6 +21,13 @@ Home page: **Quick speech** (text → one MP3/M4A/WAV) and **Projects** (chapter
 - **native** – Capacitor plugin `KokoroTTS` (next phase, sherpa-onnx). Used automatically when present.
   Contract: `load() -> {sampleRate, voices}`, `synthesize({text, voice, speed}) -> {sampleRate, pcm16 (base64 Int16 LE mono)}`.
 - **mock** – test tones (add `?engine=mock` when opening `www/index.html` in a desktop browser).
+
+## My Voice (cloned voices, from Voice Cloner)
+- Home page › **My Voice**: read a ~10 s statement (grouped by language family; full statement or "<language> + English" recorded part by part), or import a clip. Voices are named `Name (Language)` and never overwritten.
+- **Speaker clips**: 5–15 s of a native speaker plus their exact words, for languages you don't speak (Accent: Native speaker = OmniVoice with their clip, then Chatterbox turns it into your voice).
+- Each voice has its own settings (model, language, accent, quality). Cloned voices appear first in every voice list (Quick speech and project characters), as `clone:<id>`.
+- Models: **OmniVoice** (k2-fsa, Apache 2.0; 646 languages incl. Welsh, Irish, Breton, Cornish, Manx, Frisian) and **Chatterbox** (Resemble AI, MIT). On iPhone they run on-device via `plugins/voice-clone` (speech-swift, pinned commit) and need an 8 GB iPhone (15 Pro or newer). Statements are in `data/statements.json` (non-Welsh wording not yet checked by native speakers).
+- Windows: optional install (My Voice › Install voice cloning) sets up Python 3.11 environments for the workers in `desktop/voiceclone/`. Voices are kept in `Documents\Audiobook Studio\Voices`.
 
 ## Export notes
 - MP3: ID3 tags, cover art and chapter markers.

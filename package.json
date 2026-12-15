@@ -12,7 +12,9 @@
     "@capacitor/share": "^7.0.0",
     "@capacitor/ios": "^7.0.0",
     "@capacitor/status-bar": "^7.0.0",
-    "capacitor-apple-tts": "file:./plugins/apple-tts"
+    "capacitor-apple-tts": "file:./plugins/apple-tts",
+    "@capacitor/haptics": "^7.0.0",
+    "capacitor-voice-clone": "file:./plugins/voice-clone"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.0.0"

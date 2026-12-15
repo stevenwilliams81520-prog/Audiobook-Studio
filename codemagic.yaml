@@ -2,7 +2,7 @@
 workflows:
   ios-testflight:
     name: iOS TestFlight
-    max_build_duration: 60
+    max_build_duration: 90
     instance_type: mac_mini_m2
     integrations:
       app_store_connect: Berfau ASC
@@ -17,20 +17,19 @@ workflows:
     scripts:
       - name: Install packages
         script: npm install
-      - name: Add iOS platform (first build only)
+      - name: Add iOS platform (Swift Package Manager, needed for the voice cloning models)
         script: |
-          if [ ! -d ios ]; then npx cap add ios; fi
-      - name: Raise minimum iOS version to 15.0
+          if [ ! -d ios ]; then npx cap add ios --packagemanager SPM; fi
+      - name: Raise minimum iOS version to 18.0 (voice cloning needs it)
         script: &raise_ios |
-          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' ios/App/App.xcodeproj/project.pbxproj
-          if [ -f ios/App/Podfile ]; then sed -i '' "s/^platform :ios, .*/platform :ios, '15.0'/" ios/App/Podfile; fi
-          if [ -f ios/App/CapApp-SPM/Package.swift ]; then sed -i '' 's/\.iOS(\.v1[0-4])/.iOS(.v15)/g' ios/App/CapApp-SPM/Package.swift; fi
-          # Xcode 27 refuses anything below iOS 15, including the plugins (Pods)
-          if [ -f ios/App/Pods/Pods.xcodeproj/project.pbxproj ]; then sed -i '' -E 's/IPHONEOS_DEPLOYMENT_TARGET = ([0-9]|1[0-4])(\.[0-9]+)*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' ios/App/Pods/Pods.xcodeproj/project.pbxproj; fi
+          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 18.0;/g' ios/App/App.xcodeproj/project.pbxproj
+          if [ -f ios/App/CapApp-SPM/Package.swift ]; then sed -i '' -E 's/\.iOS\(\.v1[0-7]\)/.iOS(.v18)/g' ios/App/CapApp-SPM/Package.swift; grep -n "iOS(" ios/App/CapApp-SPM/Package.swift; fi
           grep -m1 "IPHONEOS_DEPLOYMENT_TARGET" ios/App/App.xcodeproj/project.pbxproj
       - name: Copy web app into iOS project
-        script: npx cap sync ios
-      - name: Keep minimum iOS version at 15.0 after sync
+        script: |
+          npx cap sync ios
+          cat ios/App/CapApp-SPM/Package.swift
+      - name: Keep minimum iOS version at 18.0 after sync
         script: *raise_ios
       - name: Scene lifecycle (required by iOS 27)
         script: bash scripts/ios-scene.sh
@@ -50,6 +49,16 @@ workflows:
           plutil -replace NSCameraUsageDescription -string "Audiobook Studio uses the camera to scan book pages into text." ios/App/App/Info.plist
           plutil -replace NSPhotoLibraryUsageDescription -string "Audiobook Studio reads photos of pages you choose to turn them into text." ios/App/App/Info.plist
           plutil -replace NSSpeechRecognitionUsageDescription -string "Audiobook Studio listens to the speech it creates to time each word exactly for the captions and speed reader." ios/App/App/Info.plist
+      - name: Voice cloning settings (memory limit, linker flags, microphone, Files app)
+        script: bash scripts/ios-voiceclone.sh
+      - name: Allow Swift package plug-ins and macros (no one to click "Trust" on a build machine)
+        script: |
+          defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
+          defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
+      - name: Install Metal Toolchain (needed to compile MLX's GPU code)
+        script: |
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun -sdk iphoneos metal --version || true
       - name: Set up signing
         script: xcode-project use-profiles
       - name: Set build number (one higher than the latest on TestFlight)
@@ -57,14 +66,13 @@ workflows:
           cd ios/App
           LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
           agvtool new-version -all $(($LATEST + 1))
+      - name: Resolve Swift packages
+        script: xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj -scheme App -skipPackagePluginValidation -skipMacroValidation
       - name: Build IPA
         script: |
           set +e
-          if [ -d ios/App/App.xcworkspace ]; then
-            xcode-project build-ipa --workspace ios/App/App.xcworkspace --scheme App
-          else
-            xcode-project build-ipa --project ios/App/App.xcodeproj --scheme App
-          fi
+          xcode-project build-ipa --project ios/App/App.xcodeproj --scheme App \
+            --archive-flags="-destination 'generic/platform=iOS' -skipPackagePluginValidation -skipMacroValidation"
           STATUS=$?
           if [ $STATUS -ne 0 ]; then
             echo "===== Xcode errors ====="
