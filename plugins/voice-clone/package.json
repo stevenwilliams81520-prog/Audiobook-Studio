@@ -1,0 +1,21 @@
+{
+  "name": "capacitor-voice-clone",
+  "version": "0.1.0",
+  "description": "On-device voice cloning for Audiobook Studio (OmniVoice and Chatterbox via speech-swift)",
+  "main": "index.js",
+  "license": "MIT",
+  "author": "Steven Williams",
+  "files": [
+    "ios/",
+    "Package.swift",
+    "index.js"
+  ],
+  "peerDependencies": {
+    "@capacitor/core": ">=7.0.0"
+  },
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  }
+}
