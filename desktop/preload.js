@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('WindowsTTS', {
 contextBridge.exposeInMainWorld('desktop', {
   platform: 'windows',
   installVoiceCloning: () => ipcRenderer.invoke('vc:install'),
+  keepAwake: on => ipcRenderer.invoke('power:keepAwake', !!on),
   saveFiles: files => ipcRenderer.invoke('file:save', files),
   showFile: p => ipcRenderer.invoke('file:show', p)
 });

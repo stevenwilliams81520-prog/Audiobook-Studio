@@ -1,6 +1,6 @@
 // Audiobook Studio for Windows: the same app as the iPhone version, in its own window,
 // with Windows' built-in voices for fast speech and normal Save dialogs.
-const { app, BrowserWindow, protocol, net, ipcMain, dialog, shell, Menu, session } = require('electron');
+const { app, BrowserWindow, protocol, net, ipcMain, dialog, shell, Menu, session, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -17,7 +17,7 @@ function createWindow() {
     icon: path.join(__dirname, 'build', 'icon.png'),
     backgroundColor: '#f2f2f7',
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: true }
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: true, backgroundThrottling: false }
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
@@ -144,6 +144,13 @@ ipcMain.handle('file:save', async (e, files) => {
   return files.map(f => { const p = path.join(r.filePaths[0], f.name); fs.writeFileSync(p, Buffer.from(f.data)); return p; });
 });
 ipcMain.handle('file:show', (_e, p) => { shell.showItemInFolder(p); });
+
+// keep the PC from sleeping while a long conversion runs
+let awakeId = null;
+ipcMain.handle('power:keepAwake', (_e, on) => {
+  if (on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-app-suspension');
+  if (!on && awakeId !== null) { powerSaveBlocker.stop(awakeId); awakeId = null; }
+});
 
 /* ---------- Voice cloning (My Voice): Python workers installed separately ---------- */
 require('./voiceclone').setup(() => BrowserWindow.getAllWindows()[0]);
