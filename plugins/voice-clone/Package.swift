@@ -4,7 +4,7 @@ import PackageDescription
 // speech-swift (OmniVoice + Chatterbox) needs iOS 18.
 let package = Package(
     name: "CapacitorVoiceClone",
-    platforms: [.iOS(.v18)],
+    platforms: [.iOS("18.0")],
     products: [
         .library(name: "CapacitorVoiceClone", targets: ["VoiceClonePlugin"])
     ],
