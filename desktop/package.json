@@ -1,7 +1,7 @@
 {
   "name": "audiobook-studio-desktop",
   "productName": "Audiobook Studio",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "Audiobook Studio for Windows",
   "author": "Steven Williams",
   "main": "main.js",
@@ -17,11 +17,13 @@
   "build": {
     "appId": "com.stevenwilliams.audiobookstudio",
     "productName": "Audiobook Studio",
-    "copyright": "Copyright © 2026 Steven Williams",
+    "copyright": "Copyright \u00a9 2026 Steven Williams",
     "files": [
       "main.js",
       "preload.js",
       "voices.ps1",
+      "voiceclone.js",
+      "voiceclone/**/*",
       "app/**/*",
       "build/icon.png"
     ],
@@ -46,7 +48,8 @@
       "installerHeaderIcon": "build/icon.ico"
     },
     "asarUnpack": [
-      "voices.ps1"
+      "voices.ps1",
+      "voiceclone/**/*"
     ]
   }
 }

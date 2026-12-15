@@ -1,6 +1,6 @@
 // Audiobook Studio for Windows: the same app as the iPhone version, in its own window,
 // with Windows' built-in voices for fast speech and normal Save dialogs.
-const { app, BrowserWindow, protocol, net, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, protocol, net, ipcMain, dialog, shell, Menu, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -34,6 +34,9 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(file).toString());
   });
   Menu.setApplicationMenu(null);
+  // the microphone is used only to record your voice on the My Voice page
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(permission === 'media' && wc.getURL().startsWith('app://')));
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'media');
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -141,3 +144,6 @@ ipcMain.handle('file:save', async (e, files) => {
   return files.map(f => { const p = path.join(r.filePaths[0], f.name); fs.writeFileSync(p, Buffer.from(f.data)); return p; });
 });
 ipcMain.handle('file:show', (_e, p) => { shell.showItemInFolder(p); });
+
+/* ---------- Voice cloning (My Voice): Python workers installed separately ---------- */
+require('./voiceclone').setup(() => BrowserWindow.getAllWindows()[0]);
