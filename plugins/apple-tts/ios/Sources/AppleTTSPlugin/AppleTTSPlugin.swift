@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import UIKit
 import Capacitor
 
 /// Renders text with Apple's built-in voices (AVSpeechSynthesizer) into raw audio,
@@ -13,7 +14,8 @@ public class AppleTTSPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "voices", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "synthesize", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "personalVoice", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "personalVoice", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keepAwake", returnType: CAPPluginReturnPromise)
     ]
 
     // Jobs run one at a time; the synthesizer must stay alive until a job finishes.
@@ -31,6 +33,15 @@ public class AppleTTSPlugin: CAPPlugin, CAPBridgedPlugin {
             return ["id": v.identifier, "name": v.name, "language": v.language, "quality": quality, "gender": gender]
         }
         call.resolve(["voices": list])
+    }
+
+    /// Keeps the screen from locking while a long conversion runs ({ on: true/false }).
+    @objc func keepAwake(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? false
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = on
+            call.resolve()
+        }
     }
 
     /// Ask to use the voice the person made in Settings > Accessibility > Personal Voice
