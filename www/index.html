@@ -3166,6 +3166,8 @@ const VoiceClone = (() => {
       <button class="btn sm" data-mvv="play">▶</button>${v.native ? '' : '<button class="btn sm" data-mvv="settings">Settings</button>'}<button class="btn sm" data-mvv="more">•••</button></div>`;
     return `<div class="card"><h2>My voices</h2>
       ${mine().length ? `<div class="chlist">${mine().map(row).join('')}</div><p class="small muted">Your voices appear at the top of every voice list: Quick speech and each character in a project.</p>` : '<p class="small muted">No voices yet. Make one above.</p>'}
+      <div class="btns full"><button class="btn sm" data-mv="import-voices">Import voices…</button>${voices.length ? '<button class="btn sm" data-mv="export-all">Save all voices</button>' : ''}</div>
+      <p class="small muted">Saved voices are <b>.abvoice</b> files (the recording, its words, language and settings). Move them between your iPhone and PC (AirDrop, iCloud Drive, email, USB) and import them on the other.</p>
       ${api().openFolder ? '<div class="btns full"><button class="btn sm" data-mv="folder">Open the Voices folder</button></div>' : ''}
     </div>
     <div class="card"><h2>Speaker clips (native accent)</h2>
@@ -3223,6 +3225,8 @@ const VoiceClone = (() => {
         if (t.dataset.mv === 'add-speaker') return await addSpeaker();
         if (t.dataset.mv === 'install') return await installDesktop();
         if (t.dataset.mv === 'folder') return await api().openFolder();
+        if (t.dataset.mv === 'export-all') return await exportVoices(voices.slice());
+        if (t.dataset.mv === 'import-voices') return await importVoices();
         if (t.dataset.mvload) return await loadModel(t.dataset.mvload);
         if (t.dataset.mvv) {
           const id = t.closest('[data-vid]').dataset.vid, v = byId(id);
@@ -3309,8 +3313,60 @@ const VoiceClone = (() => {
     };
   }
 
+  /* ---------- moving voices between devices: .abvoice files ---------- */
+  const FORMAT = 'audiobook-studio-voice';
+  async function exportVoices(list) {
+    if (!list.length) return;
+    const files = [];
+    for (const v of list) {
+      const a = await api().voiceAudio({ id: v.id });
+      const data = { format: FORMAT, version: 1, name: v.name, label: v.label, language: v.language, transcript: v.transcript || '', native: !!v.native,
+        settings: v.native ? undefined : allSettings()[v.id], sampleRate: a.sampleRate || SR, pcm16: a.pcm16 };
+      files.push({ blob: new Blob([JSON.stringify(data)], { type: 'application/octet-stream' }), name: `${v.id}.abvoice` });
+    }
+    await deliver(files, 'application/octet-stream');
+  }
+  function pickFiles() {
+    return new Promise(res => {
+      // no file-type filter: iPhone greys out file types it doesn't know, like .abvoice
+      const i = document.createElement('input'); i.type = 'file'; i.multiple = true;
+      i.onchange = () => res([...(i.files || [])]); i.click();
+    });
+  }
+  async function importVoices() {
+    const files = await pickFiles(); if (!files.length) return;
+    const done = [], bad = [], renamed = new Map(), pending = [];
+    for (const f of files) {
+      try {
+        const d = JSON.parse(await f.text());
+        if (d.format !== FORMAT || !d.pcm16) throw new Error('not a voice file');
+        let pcm = d.pcm16;
+        if (d.sampleRate && d.sampleRate !== SR) pcm = toB64(await resample(fromB64(d.pcm16), d.sampleRate));
+        const r = await api().saveVoice({ pcm16: pcm, name: d.name || 'Imported voice', label: d.label || labelOf(d.language || 'en'), language: d.language || 'en', transcript: d.transcript || '', native: !!d.native });
+        renamed.set(`${d.name} (${d.label})`, r.id);
+        if (d.settings) pending.push([r.id, d.settings]);
+        done.push(r.id);
+      } catch (e) { bad.push(`${f.name}${/not a voice file|JSON|Unexpected/.test(e.message) ? '' : ': ' + e.message}`); }
+    }
+    // keep each voice's settings; a native-speaker link points at the imported copy, or is cleared
+    await refresh();
+    for (const [id, s] of pending) {
+      const ns = Object.assign({}, s);
+      if (ns.nativeId) ns.nativeId = renamed.get(ns.nativeId) || (byId(ns.nativeId) ? ns.nativeId : '');
+      if (ns.accent === 'native' && !ns.nativeId) { const n = speakers().find(x => x.language === ns.language); ns.nativeId = n ? n.id : ''; }
+      saveSettings(id, ns);
+    }
+    if (done.length) haptic(true);
+    await ask(done.length ? `Imported ${done.length} voice${done.length === 1 ? '' : 's'}` : 'Nothing imported',
+      (done.length ? done.map(id => `<b>${esc(id)}</b>`).join('<br>') + '<br><span class="small muted">Existing voices are never replaced: a number is added if the name is taken.</span>' : '')
+      + (bad.length ? `<p class="small" style="color:var(--danger)">Not voice files: ${bad.map(esc).join(', ')}. Choose .abvoice files saved from My Voice.</p>` : ''),
+      [{ label: 'OK', primary: true }]);
+    rerender();
+  }
+
   async function voiceMenu(v) {
-    const act = await ask(display(v), v.transcript ? `“${esc(v.transcript)}”` : '', [{ label: 'Rename', value: 'ren' }, { label: 'Delete', value: 'del', danger: true }, { label: 'Cancel', value: null }]);
+    const act = await ask(display(v), v.transcript ? `“${esc(v.transcript)}”` : '', [{ label: window.desktop ? 'Save voice file…' : 'Save to Files / Share', value: 'save' }, { label: 'Rename', value: 'ren' }, { label: 'Delete', value: 'del', danger: true }, { label: 'Cancel', value: null }]);
+    if (act === 'save') return exportVoices([v]);
     if (act === 'ren') {
       const n = await promptText('Rename voice', v.name, { hint: `The language label (${esc(v.label)}) stays the same.` });
       if (n && n.trim() && n.trim() !== v.name) {
