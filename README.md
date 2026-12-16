@@ -27,6 +27,7 @@ Home page: **Quick speech** (text → one MP3/M4A/WAV) and **Projects** (chapter
 - **Speaker clips**: 5–15 s of a native speaker plus their exact words, for languages you don't speak (Accent: Native speaker = OmniVoice with their clip, then Chatterbox turns it into your voice).
 - Each voice has its own settings (model, language, accent, quality). Cloned voices appear first in every voice list (Quick speech and project characters), as `clone:<id>`.
 - Models: **OmniVoice** (k2-fsa, Apache 2.0; 646 languages incl. Welsh, Irish, Breton, Cornish, Manx, Frisian) and **Chatterbox** (Resemble AI, MIT). On iPhone they run on-device via `plugins/voice-clone` (speech-swift, pinned commit) and need an 8 GB iPhone (15 Pro or newer). Statements are in `data/statements.json` (non-Welsh wording not yet checked by native speakers).
+- **Moving voices between iPhone and PC**: My Voice › Save all voices (or a voice's ••• › Save) writes `.abvoice` files (JSON: recording as base64 16-bit PCM, transcript, language, label, settings). Import voices… on the other device adds them (never replacing existing ones).
 - Windows: optional install (My Voice › Install voice cloning) sets up Python 3.11 environments for the workers in `desktop/voiceclone/`. Voices are kept in `Documents\Audiobook Studio\Voices`.
 
 ## Two languages in one text
