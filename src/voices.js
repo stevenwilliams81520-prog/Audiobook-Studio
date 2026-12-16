@@ -306,9 +306,9 @@ const VoiceClone = (() => {
           <button class="vc-mic ${rec ? 'on' : ''}" data-mv="rec" aria-label="${rec ? 'Stop recording' : 'Record'}">${rec ? '■' : '●'}</button>
           <div class="grow"><div class="vc-meter"><i id="vc-level"></i></div>
             <div class="small muted" id="vc-time">${rec ? 'Recording… 0 s' : take ? `Recorded ${fmtS(take.length / SR)} · tap ▶ to listen` : 'Tap the red button and read the statement.'}</div></div>
-          ${take && !rec ? `<button class="btn sm" data-mv="play-take">▶</button>` : ''}
+          ${take && !rec ? `<button class="btn sm" data-mv="play-take">▶</button><button class="btn sm" data-mv="edit-take">Edit</button>` : ''}
         </div>
-        <div class="btns full"><button class="btn" data-mv="import">Import a clip…</button><button class="btn p" data-mv="save" ${take && !rec ? '' : 'disabled'}>Save voice</button></div>`}
+        <div class="btns full"><button class="btn" data-mv="import">Import audio or video…</button><button class="btn p" data-mv="save" ${take && !rec ? '' : 'disabled'}>Save voice</button></div>`}
       <p class="small muted" style="margin-top:8px">Saved as <b id="vc-saveas">${esc((ui.name || '').trim() || 'My voice')} (${esc(labelOf(st.code))})</b>. Existing voices are never replaced.</p>
     </div>`;
   }
@@ -320,7 +320,7 @@ const VoiceClone = (() => {
         return `<div class="chrow vc-part">
           <span class="vc-tick ${ok ? 'ok' : ''}">${ok ? '✓' : ''}</span>
           <span class="grow"><b style="${i ? 'font-size:18px' : 'font-weight:500'}">${esc(p)}</b>${snd ? `<span class="small muted">${esc(snd.ipa)} · ${esc(snd.hint)}</span>` : ''}${on ? `<span class="small" style="color:var(--danger)" id="vc-time">Recording…</span>` : ''}</span>
-          ${ok && !on ? `<button class="btn sm" data-mvplay="${i}">▶</button>` : ''}
+          ${ok && !on ? `<button class="btn sm" data-mvplay="${i}">▶</button><button class="btn sm" data-mvedit="${i}" aria-label="Edit">✂</button>` : ''}
           <button class="vc-mic sm ${on ? 'on' : ''}" data-mvpart="${i}" ${recording !== null && !on ? 'disabled' : ''} aria-label="${on ? 'Stop' : ok ? 'Record again' : 'Record'}">${on ? '■' : ok ? '↺' : '●'}</button>
         </div>`;
       }).join('')}</div>
@@ -333,8 +333,8 @@ const VoiceClone = (() => {
       <button class="btn sm" data-mvv="play">▶</button>${v.native ? '' : '<button class="btn sm" data-mvv="settings">Settings</button>'}<button class="btn sm" data-mvv="more">•••</button></div>`;
     return `<div class="card"><h2>My voices</h2>
       ${mine().length ? `<div class="chlist">${mine().map(row).join('')}</div><p class="small muted">Your voices appear at the top of every voice list: Quick speech and each character in a project.</p>` : '<p class="small muted">No voices yet. Make one above.</p>'}
-      <div class="btns full"><button class="btn sm" data-mv="import-voices">Import voices…</button>${voices.length ? '<button class="btn sm" data-mv="export-all">Save all voices</button>' : ''}</div>
-      <p class="small muted">Saved voices are <b>.abvoice</b> files (the recording, its words, language and settings). Move them between your iPhone and PC (AirDrop, iCloud Drive, email, USB) and import them on the other.</p>
+      <div class="btns full"><button class="btn sm" data-mv="import-voices">Upload .abvoice files…</button>${voices.length ? '<button class="btn sm" data-mv="export-all">Download all as .abvoice</button>' : ''}</div>
+      <p class="small muted">A voice's <b>.abvoice</b> file holds the recording, its words, language and settings. Download them to move voices between your iPhone and PC (AirDrop, iCloud Drive, email, USB), or to keep a backup, and upload them on the other device. A voice's ••• menu downloads just that one, or edits its recording.</p>
       ${api().openFolder ? '<div class="btns full"><button class="btn sm" data-mv="folder">Open the Voices folder</button></div>' : ''}
     </div>
     <div class="card"><h2>Speaker clips (native accent)</h2>
@@ -378,13 +378,15 @@ const VoiceClone = (() => {
       }
     };
     app.onclick = async e => {
-      const t = e.target.closest('[data-mv],[data-mvmix],[data-mvpart],[data-mvplay],[data-mvv],[data-mvload]'); if (!t) return;
+      const t = e.target.closest('[data-mv],[data-mvmix],[data-mvpart],[data-mvplay],[data-mvedit],[data-mvv],[data-mvload]'); if (!t) return;
       try {
         if (t.dataset.mv === 'back') { stopAudio(); if (Rec.on) await Rec.stop(); recording = null; S.view = 'home'; return window.render(); }
         if (t.dataset.mvmix != null) { ui.mixed = t.dataset.mvmix === '1'; take = null; parts = []; saveUi(); return rerender(); }
         if (t.dataset.mv === 'rec') return await toggleRec('take');
         if (t.dataset.mvpart != null) return await toggleRec(Number(t.dataset.mvpart));
         if (t.dataset.mv === 'play-take') return await play(take, 'take');
+        if (t.dataset.mv === 'edit-take') { stopAudio(); const r = await edit(take, 'Edit your recording', 'Done'); if (r) take = r; return rerender(); }
+        if (t.dataset.mvedit != null) { stopAudio(); const i = Number(t.dataset.mvedit), r = await edit(parts[i], 'Edit this part', 'Done'); if (r) parts[i] = r; return rerender(); }
         if (t.dataset.mvplay != null) return await play(parts[Number(t.dataset.mvplay)], 'part' + t.dataset.mvplay);
         if (t.dataset.mv === 'import') return await importClip();
         if (t.dataset.mv === 'save') return await saveTake(take, statement(ui.lang, ui.mixed, ui.name).text);
@@ -437,15 +439,32 @@ const VoiceClone = (() => {
     rerender();
   }
 
-  function pickFile() {
+  // audio or video (the sound is taken from a video); .abvoice files are let through too
+  function pickFile(any) {
     return new Promise(res => {
-      const i = document.createElement('input'); i.type = 'file'; i.accept = 'audio/*,.wav,.m4a,.mp3,.aac,.caf,.flac,.ogg';
+      const i = document.createElement('input'); i.type = 'file';
+      if (!any) i.accept = 'audio/*,video/*,.wav,.m4a,.mp3,.aac,.caf,.flac,.ogg,.opus,.mp4,.mov,.m4v,.webm';
       i.onchange = () => res(i.files && i.files[0]); i.click();
     });
   }
+  async function readClip(f) {
+    try { return await decodeFile(f); }
+    catch { throw new Error(`Couldn’t read the sound in ${f.name}. Try a WAV, MP3 or M4A copy of it.`); }
+  }
+  // the clip editor: cut out unwanted sounds, trim, cut / copy / paste, stitch in more files or recordings
+  function edit(samples, title, ok) {
+    return ClipEditor.open(samples, {
+      sr: SR, title, ok,
+      addAudio: async () => { const f = await pickFile(); return f ? readClip(f) : null; },
+      record: available() || (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) ? Rec : null,
+      hint: 'For a voice, keep 5–15 seconds of clear speech.'
+    });
+  }
   async function importClip() {
-    const f = await pickFile(); if (!f) return;
-    const s = await decodeFile(f);
+    const f = await pickFile(true); if (!f) return;
+    if (/\.abvoice$/i.test(f.name)) return importVoices([f]);
+    const s0 = await readClip(f);
+    const s = await edit(s0, 'Edit the clip', 'Next'); if (!s) return;
     const st = statement(ui.lang, ui.mixed, ui.name);
     const which = await ask('What does the clip say?', 'The voice models need the exact words spoken in the clip.', [{ label: 'It’s the statement above', value: 'st', primary: true }, { label: 'Type what it says', value: 'type' }, { label: 'Cancel', value: null }]);
     if (!which) return;
@@ -460,12 +479,18 @@ const VoiceClone = (() => {
       <label class="f">Language they speak</label><select id="sp-lang">${langOptions('omnivoice', ui.spLang || 'ga')}</select>
       <label class="f">Speaker's name</label><input type="text" id="sp-name" placeholder="e.g. Aoife" maxlength="40">
       <label class="f">Exactly what they say</label><textarea id="sp-text" style="min-height:90px" placeholder="Type the words in the clip, word for word"></textarea>
-      <div class="btns full"><button class="btn" data-sp="file">Choose the clip…</button></div><div class="small muted" id="sp-file">No clip chosen</div>
+      <div class="btns full"><button class="btn" data-sp="file">Choose the clip…</button><button class="btn" data-sp="edit" disabled>Edit the clip</button></div><div class="small muted" id="sp-file">No clip chosen</div>
       <div class="btns full"><button class="btn" data-sp="0">Cancel</button><button class="btn p" data-sp="1">Save clip</button></div>`);
     let clip = null;
     el.onclick = async e => {
       const b = e.target.closest('[data-sp]'); if (!b) return;
-      if (b.dataset.sp === 'file') { const f = await pickFile(); if (!f) return; try { clip = await decodeFile(f); $('#sp-file').textContent = `${f.name} · ${fmtS(clip.length / SR)}`; } catch (err) { $('#sp-file').textContent = 'Couldn’t read that file.'; } return; }
+      if (b.dataset.sp === 'file') {
+        const f = await pickFile(); if (!f) return;
+        try { const raw = await readClip(f); const ed = await edit(raw, 'Edit the speaker’s clip', 'Done'); clip = ed || raw; $('#sp-file').textContent = `${f.name} · ${fmtS(clip.length / SR)}${ed ? ' · edited' : ''}`; $('[data-sp=edit]').disabled = false; }
+        catch (err) { $('#sp-file').textContent = err.message || 'Couldn’t read that file.'; }
+        return;
+      }
+      if (b.dataset.sp === 'edit') { if (!clip) return; const ed = await edit(clip, 'Edit the speaker’s clip', 'Done'); if (ed) { clip = ed; $('#sp-file').textContent = `Edited clip · ${fmtS(clip.length / SR)}`; } return; }
       if (b.dataset.sp === '0') return closeModal();
       const lang = $('#sp-lang').value, text = $('#sp-text').value.trim(), name = $('#sp-name').value.trim() || 'Speaker';
       if (!clip) return toast('Choose the clip first.');
@@ -500,8 +525,8 @@ const VoiceClone = (() => {
       i.onchange = () => res([...(i.files || [])]); i.click();
     });
   }
-  async function importVoices() {
-    const files = await pickFiles(); if (!files.length) return;
+  async function importVoices(given) {
+    const files = given || await pickFiles(); if (!files.length) return;
     const done = [], bad = [], renamed = new Map(), pending = [];
     for (const f of files) {
       try {
@@ -532,8 +557,9 @@ const VoiceClone = (() => {
   }
 
   async function voiceMenu(v) {
-    const act = await ask(display(v), v.transcript ? `“${esc(v.transcript)}”` : '', [{ label: window.desktop ? 'Save voice file…' : 'Save to Files / Share', value: 'save' }, { label: 'Rename', value: 'ren' }, { label: 'Delete', value: 'del', danger: true }, { label: 'Cancel', value: null }]);
+    const act = await ask(display(v), v.transcript ? `“${esc(v.transcript)}”` : '', [{ label: 'Download .abvoice file', value: 'save' }, { label: 'Edit recording', value: 'edit' }, { label: 'Rename', value: 'ren' }, { label: 'Delete', value: 'del', danger: true }, { label: 'Cancel', value: null }]);
     if (act === 'save') return exportVoices([v]);
+    if (act === 'edit') return editVoice(v);
     if (act === 'ren') {
       const n = await promptText('Rename voice', v.name, { hint: `The language label (${esc(v.label)}) stays the same.` });
       if (n && n.trim() && n.trim() !== v.name) {
@@ -547,6 +573,21 @@ const VoiceClone = (() => {
       await api().deleteVoice({ id: v.id }); await refresh(); rerender();
     }
   }
+  // edit a saved voice's recording; the result is saved as a new voice, so the original is never overwritten
+  async function editVoice(v) {
+    stopAudio();
+    const a = await api().voiceAudio({ id: v.id });
+    let s = fromB64(a.pcm16); if (a.sampleRate && a.sampleRate !== SR) s = await resample(s, a.sampleRate);
+    const ed = await edit(s, `Edit ${display(v)}`, 'Save as new voice'); if (!ed) return;
+    const words = await promptText('What the clip says now', v.transcript || '', { multi: true, ok: 'Save voice', hint: 'If you cut or added words, change them here so they match exactly.' });
+    if (words == null || !words.trim()) return;
+    const r = await api().saveVoice({ pcm16: toB64(prepare(ed)), name: v.name, label: v.label, language: v.language, transcript: words.trim(), native: !!v.native });
+    if (!v.native && allSettings()[v.id]) saveSettings(r.id, Object.assign({}, allSettings()[v.id]));
+    haptic(true); await refresh();
+    await ask('Edited voice saved', `Saved as <b>${esc(r.id)}</b>. The original <b>${esc(v.id)}</b> is unchanged; delete it from its ••• menu if you no longer need it.`, [{ label: 'OK', primary: true }]);
+    rerender();
+  }
+
   // keep Quick speech and projects pointing at a renamed voice
   async function relink(from, to) {
     try { Quick.relinkVoice('clone:' + from, 'clone:' + to); } catch {}
