@@ -1,7 +1,7 @@
 {
   "name": "audiobook-studio-desktop",
   "productName": "Audiobook Studio",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Audiobook Studio for Windows",
   "author": "Steven Williams",
   "main": "main.js",
